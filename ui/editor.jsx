@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { memo, useMemo, useLayoutEffect, useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import {
   Plus,
@@ -31,6 +31,8 @@ import {
 } from 'lucide-react';
 import { api, boot, sign, config, logout, notify, upload, save, download, useProject } from './live';
 import { Dialog, EdgeEditor, Settings, Jobs, busy, useActionDialog } from './dialogs';
+import { useHandler } from './hooks';
+import { shareJobs } from './canvas';
 import { Graph, color } from './graph';
 import { Mapping, Drop, FileRow, Details } from './map';
 import {
@@ -370,6 +372,80 @@ function Home({ user, open, reload, team, choose }) {
     </div>
   );
 }
+// Keep the document index searchable while mounting only rows near the viewport.
+const rowPitch = 76;
+const BlockList = memo(function BlockList({ d, query, provisional, add, modal }) {
+  const root = useRef(null);
+  const [windowStart, setStart] = useState(0);
+  const [height, setHeight] = useState(900);
+  const labels = useMemo(
+    () =>
+      d?.blocks.map((b) => {
+        const title = heading(b);
+        return { title, search: (title + ' ' + b.text).toLowerCase() };
+      }) || [],
+    [d],
+  );
+  const matching = useMemo(
+    () => labels.flatMap((b, i) => (!query || b.search.includes(query) ? [i] : [])),
+    [labels, query],
+  );
+  useLayoutEffect(() => {
+    const observer = new ResizeObserver(([entry]) => setHeight(entry.contentRect.height));
+    observer.observe(root.current);
+    return () => observer.disconnect();
+  }, []);
+  useLayoutEffect(() => {
+    root.current.scrollTop = 0;
+    setStart(0);
+  }, [d, query]);
+  const start = Math.max(windowStart - 5, 0);
+  const end = Math.min(matching.length, windowStart + Math.ceil(height / rowPitch) + 6);
+  return (
+    <div
+      ref={root}
+      className="scroll"
+      onScroll={(e) => setStart(Math.floor(e.currentTarget.scrollTop / rowPitch))}
+    >
+      {!d ? (
+        <p className="pad">Выберите документ слева, чтобы увидеть его блоки.</p>
+      ) : !d.blocks.length ? (
+        <p className="pad">Заголовки не найдены</p>
+      ) : !matching.length ? (
+        <p className="pad">Совпадений нет</p>
+      ) : (
+        <div style={{ height: matching.length * rowPitch, paddingTop: start * rowPitch }}>
+          {matching.slice(start, end).map((i) => (
+            <div
+              className="blockRow"
+              draggable={!provisional}
+              key={i}
+              onDragStart={(e) => {
+                e.dataTransfer.effectAllowed = 'copy';
+                e.dataTransfer.setData('application/x-docproc', JSON.stringify({ doc: d.id, index: i }));
+              }}
+            >
+              <button className="clip" title={labels[i].title} onClick={() => add(i)}>
+                {labels[i].title}
+              </button>
+              <div className="row">
+                {provisional ? <small>Проверка…</small> : <Details b={d.blocks[i]} />}
+                <div className="grow" />
+                <button title="Исходный текст" onClick={() => modal({ preview: d.blocks[i] })}>
+                  <Eye />
+                </button>
+                <button title="На холст" onClick={() => add(i)}>
+                  <Plus />
+                </button>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+});
+
 function Library({
   docs,
   selected,
@@ -385,8 +461,7 @@ function Library({
 }) {
   const [q, set] = useState('');
   const d = provisional || docs.find((doc) => doc.id === selected);
-  const key = q.trim().toLowerCase();
-  function add(i) {
+  const add = useHandler((i) => {
     if (provisional) return notify('Дождитесь проверки документа');
     if (!sheet) return notify('Сначала создайте или откройте схему');
     const n = blockNode(d.id, i, 40, 40 + sheet.nodes.filter((n) => n.kind === 'block').length * 222);
@@ -394,7 +469,7 @@ function Library({
       if (!s.nodes.some((v) => v.id === n.id)) s.nodes.push(structuredClone(n));
     });
     window.dispatchEvent(new Event('fit-local'));
-  }
+  });
   return (
     <>
       <Drop className="column library" onFiles={onFiles}>
@@ -433,45 +508,14 @@ function Library({
             <input placeholder="Найти блок" value={q} onChange={(e) => set(e.target.value)} />
           </div>
         )}
-        <div className="scroll">
-          {!d ? (
-            <p className="pad">Выберите документ слева, чтобы увидеть его блоки.</p>
-          ) : !d.blocks.length ? (
-            <p className="pad">Заголовки не найдены</p>
-          ) : (
-            d.blocks.map(
-              (b, i) =>
-                (heading(b) + ' ' + b.text).toLowerCase().includes(key) && (
-                  <div
-                    className="blockRow"
-                    draggable={!provisional}
-                    key={i}
-                    onDragStart={(e) => {
-                      e.dataTransfer.effectAllowed = 'copy';
-                      e.dataTransfer.setData(
-                        'application/x-docproc',
-                        JSON.stringify({ doc: d.id, index: i }),
-                      );
-                    }}
-                  >
-                    <button className="clip" title={heading(b)} onClick={() => add(i)}>
-                      {heading(b)}
-                    </button>
-                    <div className="row">
-                      {provisional ? <small>Проверка…</small> : <Details b={b} />}
-                      <div className="grow" />
-                      <button title="Исходный текст" onClick={() => modal({ preview: b })}>
-                        <Eye />
-                      </button>
-                      <button title="На холст" onClick={() => add(i)}>
-                        <Plus />
-                      </button>
-                    </div>
-                  </div>
-                ),
-            )
-          )}
-        </div>
+        <BlockList
+          key={d?.id || ''}
+          d={d}
+          query={q.trim().toLowerCase()}
+          provisional={!!provisional}
+          add={add}
+          modal={modal}
+        />
       </div>
     </>
   );
@@ -595,7 +639,7 @@ function useStored(key, initial) {
 function Editor({ project, user, back }) {
   const [ask, actionDialog] = useActionDialog();
   const pid = project.id;
-  const { state, files, keep, change, flush, load, status, peers, presence, tick } = useProject(
+  const { state, files, keep, change, flush, load, status, peers, stream, presence, tick } = useProject(
     pid,
     user,
   );
@@ -630,7 +674,10 @@ function Editor({ project, user, back }) {
   const sourceInput = useRef(),
     destInput = useRef(),
     jsonInput = useRef();
-  const docs = (state?.docs || []).map((d) => files[d]).filter(Boolean);
+  const docs = useMemo(
+    () => (state?.docs || []).map((d) => files[d]).filter(Boolean),
+    [state?.docs, files],
+  );
   const sheet =
     state?.sheets.find((s) => s.id === active) || state?.sheets.find((s) => !closed.includes(s.id));
   const template = files[sheet?.template];
@@ -671,7 +718,8 @@ function Editor({ project, user, back }) {
     });
   }
   async function refresh() {
-    setJobs(await api('jobs', undefined, pid));
+    const next = await api('jobs', undefined, pid);
+    setJobs((prev) => shareJobs(prev, next));
   }
   useEffect(() => {
     refresh();
@@ -846,6 +894,7 @@ function Editor({ project, user, back }) {
     window.addEventListener('keydown', keys);
     return () => window.removeEventListener('keydown', keys);
   });
+  const participants = useMemo(() => peers.filter((p) => p.sheet === sheet?.id), [peers, sheet?.id]);
   if (!state)
     return (
       <div className="loader">
@@ -858,6 +907,7 @@ function Editor({ project, user, back }) {
   const pick = () => destInput.current.click(),
     pickDocs = () => sourceInput.current.click();
   const shared = {
+    stream,
     sheet,
     docs,
     template,
@@ -870,7 +920,6 @@ function Editor({ project, user, back }) {
     onTarget,
     removeDoc,
   };
-  const participants = peers.filter((p) => p.sheet === sheet?.id);
   const hint =
     loading ||
     (!docs.length
@@ -1002,10 +1051,11 @@ function Editor({ project, user, back }) {
               </button>
             </div>
           ) : mapping ? (
-            <Mapping {...shared} peers={participants} presence={presence} />
+            <Mapping {...shared} presence={presence} />
           ) : (
             <Graph
               {...shared}
+              flush={flush}
               project={pid}
               peers={participants}
               presence={presence}

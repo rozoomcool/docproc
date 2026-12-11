@@ -1,4 +1,11 @@
-import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import React, {
+  useSyncExternalStore,
+  useMemo,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react';
 import {
   ChevronDown,
   ChevronRight,
@@ -10,10 +17,11 @@ import {
   Image,
   FileText,
 } from 'lucide-react';
-import { heading, sources, node, id, blockNode, connect, rules, ordered } from './model';
+import { heading, sources, graphIndex, id, blockNode, connect, rules, ordered } from './model';
 import { notify } from './live';
 import { MousePointer2 } from 'lucide-react';
 import { color } from './graph';
+import { useHandler } from './hooks';
 
 export function Drop({ onFiles, children, className = 'drop' }) {
   const [active, set] = useState(false);
@@ -84,19 +92,27 @@ export function Mapping({
   onFiles,
   onTarget,
   removeDoc,
-  peers,
+  stream,
   presence,
 }) {
   const ref = useRef(),
     [collapsed, toggle] = useState({}),
     [selected, select] = useState(''),
     [edge, choose] = useState(null),
-    [lines, draw] = useState([]),
-    [wire, drag] = useState(null);
-  const outputs = ordered(sheet, docs);
-  const links = outputs.flatMap((e) =>
-    sources(sheet, e.source).map((n) => ({ e, n, key: n.doc + ':' + n.block })),
-  );
+    [lines, draw] = useState([]);
+  const wire = useRef(),
+    rowsRef = useRef(new Map()),
+    cancel = useRef();
+  const { outputs, links, counts, index } = useMemo(() => {
+    const index = graphIndex(sheet);
+    const outputs = ordered(sheet, docs, index);
+    const counts = new Map();
+    const links = outputs.flatMap((e) => {
+      counts.set(e.section, (counts.get(e.section) || 0) + 1);
+      return sources(sheet, e.source, index).map((n) => ({ e, n, key: n.doc + ':' + n.block }));
+    });
+    return { index, outputs, links, counts };
+  }, [docs, sheet]);
   const frame = useRef();
   function paint() {
     cancelAnimationFrame(frame.current);
@@ -104,13 +120,16 @@ export function Mapping({
       const root = ref.current;
       if (!root) return;
       const rect = root.querySelector('.wires').getBoundingClientRect();
-      const rows = new Map([...root.querySelectorAll('[data-row]')].map((r) => [r.dataset.row, r]));
+      const rows = rowsRef.current;
+      const offsets = new Map();
       function pos(key) {
         const item = rows.get(key),
           el = item || rows.get(key.split(':')[0]);
         if (!el) return [8, true];
+        const box = el.closest('.scroll');
+        if (!offsets.has(box)) offsets.set(box, box.getBoundingClientRect());
         const r = el.getBoundingClientRect(),
-          scroll = el.closest('.scroll').getBoundingClientRect();
+          scroll = offsets.get(box);
         const y = r.top + r.height / 2;
         const lost = !item || y < scroll.top || y > scroll.bottom;
         return [
@@ -128,7 +147,7 @@ export function Mapping({
             const [a, dashed] = pos(key),
               [b, end] = pos('t:' + e.section),
               w = rect.width;
-            const origin = node(sheet, e.source);
+            const origin = index.nodes.get(e.source);
             const rule = e.rule !== 'direct' ? e.rule : origin.rule || 'direct';
             const [sign, color] = styles[rule];
             const label =
@@ -158,6 +177,11 @@ export function Mapping({
     });
   }
   useLayoutEffect(() => {
+    rowsRef.current = new Map(
+      [...ref.current.querySelectorAll('[data-row]')].map((el) => [el.dataset.row, el]),
+    );
+  }, [docs, template, collapsed]);
+  useLayoutEffect(() => {
     paint();
     const observer = new ResizeObserver(paint);
     observer.observe(ref.current);
@@ -166,7 +190,7 @@ export function Mapping({
       cancelAnimationFrame(frame.current);
     };
   }, [sheet, docs, template, collapsed, edge]);
-  function link(k, idx) {
+  const link = useHandler((k, idx) => {
     if (!k) return notify('Сначала выберите исходный заголовок');
     const existing = links.find((l) => l.key === k && l.e.section === idx);
     if (existing) return editEdge(existing.e.id);
@@ -174,12 +198,13 @@ export function Mapping({
       n = blockNode(doc, +block, 30, 40 + sheet.nodes.length * 215),
       eid = id();
     update((s) => {
+      const idxGraph = graphIndex(s);
       if (
         s.edges.some(
           (e) =>
             e.target === 'output' &&
             e.section === idx &&
-            sources(s, e.source).some((t) => t.doc === doc && t.block === +block),
+            sources(s, e.source, idxGraph).some((t) => t.doc === doc && t.block === +block),
         )
       )
         return;
@@ -187,35 +212,53 @@ export function Mapping({
       connect(s, n.id, 'output', idx, eid);
     });
     select('');
-  }
-  function begin(e, k) {
+  });
+  const begin = useHandler((e, k) => {
+    cancel.current?.();
     if (e.button !== 0) return;
     const r = e.currentTarget.getBoundingClientRect();
     select(k);
     choose(null);
     presence({ mapSource: k });
     let over;
+    const line = wire.current;
+    line.setAttribute('x1', r.right);
+    line.setAttribute('y1', r.top + r.height / 2);
     function move(ev) {
-      if (Math.hypot(ev.clientX - e.clientX, ev.clientY - e.clientY) < 4) return;
-      over = document.elementFromPoint(ev.clientX, ev.clientY)?.closest('[data-target]')?.dataset.target;
-      drag({ x: r.right, y: r.top + r.height / 2, X: ev.clientX, Y: ev.clientY, over });
+      if (!over && Math.hypot(ev.clientX - e.clientX, ev.clientY - e.clientY) < 4) return;
+      const target = document.elementFromPoint(ev.clientX, ev.clientY)?.closest('[data-target]');
+      if (target !== over) {
+        over?.classList.remove('hoverTarget');
+        over = target;
+        over?.classList.add('hoverTarget');
+      }
+      line.setAttribute('x2', ev.clientX);
+      line.setAttribute('y2', ev.clientY);
+      line.style.visibility = 'visible';
     }
     function end(ev) {
       window.removeEventListener('pointermove', move);
       window.removeEventListener('pointerup', end);
       window.removeEventListener('pointercancel', end);
-      if (over != null && ev.type === 'pointerup') link(k, Number(over));
-      drag(null);
+      window.removeEventListener('blur', end);
+      line.style.visibility = 'hidden';
+      over?.classList.remove('hoverTarget');
+      cancel.current = null;
       presence({ mapSource: null });
+      if (over && ev?.type === 'pointerup') link(k, Number(over.dataset.target));
     }
+    cancel.current = end;
     window.addEventListener('pointermove', move);
     window.addEventListener('pointerup', end);
     window.addEventListener('pointercancel', end);
-  }
+    window.addEventListener('blur', end);
+  });
+  useEffect(() => () => cancel.current?.(), [sheet.id]);
   useEffect(() => {
     function keydown(e) {
       if (document.querySelector('dialog[open]')) return;
       if (e.key === 'Escape') {
+        cancel.current?.();
         choose(null);
         select('');
       }
@@ -238,40 +281,83 @@ export function Mapping({
       },
     });
   }
-  function cursor(p) {
-    const root = ref.current;
-    if (!root || p.view !== 'map' || !p.mapPoint) return null;
-    const r = root.getBoundingClientRect(),
-      at = p.mapPoint;
-    const rows = new Map(
-      [...root.querySelectorAll('[data-row]')].map((el) => [el.dataset.row, el.getBoundingClientRect()]),
-    );
-    const row = rows.get(at.row),
-      from = rows.get(p.mapSource);
-    const x = r.width * at.x,
-      y = row ? row.top + row.height / 2 - r.top : at.y * r.height;
-    if (y < 0 || y > r.height) return null;
-    return (
-      <React.Fragment key={p.client}>
-        {from && (
-          <svg className="floatWire">
-            <line
-              x1={from.right}
-              y1={from.top + from.height / 2}
-              x2={x + r.left}
-              y2={y + r.top}
-              stroke={color(p)}
-              strokeWidth={2}
+  const remove = useHandler(removeDoc),
+    pickTarget = useHandler(pick);
+  const assign = useHandler((i) => link(selected, i));
+  useLayoutEffect(() => {
+    const row = rowsRef.current.get(selected);
+    row?.classList.add('active');
+    return () => row?.classList.remove('active');
+  }, [selected, docs, template, collapsed]);
+  const sourceRows = useMemo(
+    () =>
+      docs.map((d, i) => (
+        <div key={d.id}>
+          <div data-row={d.id}>
+            <FileRow
+              doc={d}
+              index={i}
+              open={!collapsed[d.id]}
+              toggle={() => toggle({ ...collapsed, [d.id]: !collapsed[d.id] })}
+              remove={remove}
             />
-          </svg>
-        )}
-        <div className="peer-cursor" style={{ left: x, top: y, color: color(p) }}>
-          <MousePointer2 fill={color(p)} />
-          <b style={{ background: color(p) }}>{String(p.name)}</b>
+          </div>
+          {!collapsed[d.id] &&
+            d.blocks.map((b, j) => {
+              const k = d.id + ':' + j;
+              return (
+                <button
+                  key={k}
+                  className="maprow"
+                  title={heading(b)}
+                  data-row={k}
+                  onPointerDown={(e) => begin(e, k)}
+                  onClick={() => select(k)}
+                >
+                  <span className="clip grow">{heading(b)}</span>
+                  <Details b={b} />
+                  <i />
+                </button>
+              );
+            })}
         </div>
-      </React.Fragment>
-    );
-  }
+      )),
+    [docs, collapsed, begin, remove],
+  );
+  const targetRows = useMemo(
+    () =>
+      !template ? (
+        <button className="drop" onClick={pickTarget}>
+          <Upload />
+          Выберите или перетащите итоговый DOCX
+        </button>
+      ) : (
+        <>
+          <div className="row pad">
+            <FileText />
+            {template.name}
+          </div>
+          {template.blocks.map((b, i) => {
+            const total = counts.get(i) || 0;
+            return (
+              <button
+                key={i}
+                data-row={'t:' + i}
+                data-target={i}
+                className="maprow"
+                onClick={() => assign(i)}
+                title={heading(b)}
+              >
+                <i />
+                <span className="grow clip">{heading(b)}</span>
+                {total > 1 && <span className="index">{total}</span>}
+              </button>
+            );
+          })}
+        </>
+      ),
+    [template, counts, assign, pickTarget],
+  );
   return (
     <div
       className="mapping"
@@ -279,7 +365,7 @@ export function Mapping({
       onPointerMove={pointer}
       onPointerLeave={() => presence({ mapPoint: null })}
     >
-      {peers.map(cursor)}
+      <MapCursors stream={stream} sheetId={sheet.id} rowsRef={rowsRef} host={ref} />
       <Drop className="column" onFiles={onFiles}>
         <div className="row pad">
           <h3 className="grow">Исходные документы</h3>
@@ -295,37 +381,7 @@ export function Mapping({
               Перетащите исходные DOCX
             </button>
           )}
-          {docs.map((d, i) => (
-            <div key={d.id}>
-              <div data-row={d.id}>
-                <FileRow
-                  doc={d}
-                  index={i}
-                  open={!collapsed[d.id]}
-                  toggle={() => toggle({ ...collapsed, [d.id]: !collapsed[d.id] })}
-                  remove={removeDoc}
-                />
-              </div>
-              {!collapsed[d.id] &&
-                d.blocks.map((b, j) => {
-                  const k = d.id + ':' + j;
-                  return (
-                    <button
-                      key={k}
-                      className={'maprow ' + (selected === k ? 'active' : '')}
-                      title={heading(b)}
-                      data-row={k}
-                      onPointerDown={(e) => begin(e, k)}
-                      onClick={() => select(k)}
-                    >
-                      <span className="clip grow">{heading(b)}</span>
-                      <Details b={b} />
-                      <i />
-                    </button>
-                  );
-                })}
-            </div>
-          ))}
+          {sourceRows}
         </div>
       </Drop>
       <svg className="wires">
@@ -375,50 +431,56 @@ export function Mapping({
           </button>
         </div>
         <div className="scroll" onScroll={paint}>
-          {!template ? (
-            <button className="drop" onClick={pick}>
-              <Upload />
-              Выберите или перетащите итоговый DOCX
-            </button>
-          ) : (
-            <>
-              <div className="row pad">
-                <FileText />
-                {template.name}
-              </div>
-              {template.blocks.map((b, i) => {
-                const total = outputs.filter((e) => e.section === i).length;
-                return (
-                  <button
-                    key={i}
-                    data-row={'t:' + i}
-                    data-target={i}
-                    className={'maprow ' + (wire?.over === String(i) ? 'active' : '')}
-                    onClick={() => link(selected, i)}
-                    title={heading(b)}
-                  >
-                    <i />
-                    <span className="grow clip">{heading(b)}</span>
-                    {total > 1 && <span className="index">{total}</span>}
-                  </button>
-                );
-              })}
-            </>
+          {targetRows}
+          {outputs.map(
+            (e, i) =>
+              e.section == null && (
+                <button key={e.id} className="maprow warn" onClick={() => editEdge(e.id)}>
+                  Вход №{i + 1} · Назначить раздел
+                </button>
+              ),
           )}
-          {outputs
-            .filter((e) => e.section == null)
-            .map((e) => (
-              <button key={e.id} className="maprow warn" onClick={() => editEdge(e.id)}>
-                Вход №{outputs.indexOf(e) + 1} · Назначить раздел
-              </button>
-            ))}
         </div>
       </Drop>
-      {wire && (
-        <svg className="floatWire">
-          <line x1={wire.x} y1={wire.y} x2={wire.X} y2={wire.Y} stroke="#2851e7" strokeWidth="2" />
-        </svg>
-      )}
+      <svg className="floatWire" aria-hidden="true">
+        <line ref={wire} style={{ visibility: 'hidden' }} stroke="#2851e7" strokeWidth="2" />
+      </svg>
     </div>
   );
+}
+
+function MapCursors({ host: ref, rowsRef, stream, sheetId }) {
+  const peers = useSyncExternalStore(stream.subscribe, stream.read);
+  function cursor(p) {
+    const root = ref.current;
+    if (!root || p.sheet !== sheetId || p.view !== 'map' || !p.mapPoint) return null;
+    const r = root.getBoundingClientRect(),
+      at = p.mapPoint;
+    const row = rowsRef.current.get(at.row)?.getBoundingClientRect(),
+      from = rowsRef.current.get(p.mapSource)?.getBoundingClientRect();
+    const x = r.width * at.x,
+      y = row ? row.top + row.height / 2 - r.top : at.y * r.height;
+    if (y < 0 || y > r.height) return null;
+    return (
+      <React.Fragment key={p.client}>
+        {from && (
+          <svg className="floatWire">
+            <line
+              x1={from.right}
+              y1={from.top + from.height / 2}
+              x2={x + r.left}
+              y2={y + r.top}
+              stroke={color(p)}
+              strokeWidth={2}
+            />
+          </svg>
+        )}
+        <div className="peer-cursor" style={{ left: x, top: y, color: color(p) }}>
+          <MousePointer2 fill={color(p)} />
+          <b style={{ background: color(p) }}>{String(p.name)}</b>
+        </div>
+      </React.Fragment>
+    );
+  }
+  return peers.map(cursor);
 }

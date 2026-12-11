@@ -33,7 +33,16 @@ export const transformNode = (x, y) => ({
 export const block = (n, docs) => docs.find((d) => d.id === n?.doc)?.blocks[n.block];
 export const incoming = (s, key) => s.edges.filter((e) => e.target === key);
 export const node = (s, key) => s.nodes.find((n) => n.id === key);
-export function sources(s, key) {
+export function graphIndex(s) {
+  const nodes = new Map(s.nodes.map((n) => [n.id, n]));
+  const inputs = new Map();
+  for (const e of s.edges) {
+    if (!inputs.has(e.target)) inputs.set(e.target, []);
+    inputs.get(e.target).push(e);
+  }
+  return { nodes, inputs };
+}
+export function sources(s, key, index = graphIndex(s)) {
   const found = [],
     seen = new Set(),
     pending = [key];
@@ -41,28 +50,35 @@ export function sources(s, key) {
     const k = pending.pop();
     if (seen.has(k)) continue;
     seen.add(k);
-    const n = node(s, k);
+    const n = index.nodes.get(k);
     if (n?.kind === 'block') found.push(n);
-    else
-      pending.push(
-        ...incoming(s, k)
-          .map((e) => e.source)
-          .reverse(),
-      );
+    else {
+      const inputs = index.inputs.get(k) || [];
+      for (let i = inputs.length - 1; i >= 0; i--) pending.push(inputs[i].source);
+    }
   }
   return found;
 }
-export function ordered(s, docs) {
-  const edges = incoming(s, 'output');
+export function ordered(s, docs, index = graphIndex(s)) {
+  const edges = index.inputs.get('output') || [];
   if (s.mode !== 'template') return edges;
-  const rank = (e) =>
-    sources(s, e.source)
-      .map((n) => [docs.findIndex((d) => d.id === n.doc), n.block])
-      .sort(compare)[0] ?? [Infinity, 0];
+  const ranks = new Map(),
+    order = new Map(docs.map((d, i) => [d.id, i]));
   function compare(a, b) {
     return a[0] - b[0] || a[1] - b[1];
   }
-  return edges.sort(
+  function rank(e) {
+    if (!ranks.has(e.source)) {
+      let best = [Infinity, 0];
+      for (const n of sources(s, e.source, index)) {
+        const pos = [order.get(n.doc) ?? -1, n.block];
+        if (compare(pos, best) < 0) best = pos;
+      }
+      ranks.set(e.source, best);
+    }
+    return ranks.get(e.source);
+  }
+  return [...edges].sort(
     (a, b) => (a.section ?? Infinity) - (b.section ?? Infinity) || compare(rank(a), rank(b)),
   );
 }
@@ -85,18 +101,35 @@ export function connect(s, source, target, section = null, edgeId = id()) {
   s.edges.push({ id: edgeId, source, target, section, rule: 'direct' });
   return edgeId;
 }
+// A file's parsed block index is immutable. Build the title lookup once for
+// all connections, preserving the number and proximity rules for duplicates.
+const titles = new WeakMap();
 export function lookup(doc, ref) {
   if (!ref || !doc) return null;
-  return (
-    doc.blocks
-      .map((b, i) => ({ b, i }))
-      .filter((v) => v.b.title.trim() === ref.title?.trim())
-      .sort(
-        (a, b) =>
-          Number(b.b.number === ref.number) - Number(a.b.number === ref.number) ||
-          Math.abs(a.i - ref.index) - Math.abs(b.i - ref.index),
-      )[0]?.i ?? null
-  );
+  let index = titles.get(doc.blocks);
+  if (!index) {
+    index = new Map();
+    doc.blocks.forEach((b, i) => {
+      const name = b.title.trim();
+      if (!index.has(name)) index.set(name, []);
+      index.get(name).push(i);
+    });
+    titles.set(doc.blocks, index);
+  }
+  let best = null,
+    matched = false;
+  for (const i of index.get(ref.title?.trim()) || []) {
+    const match = doc.blocks[i].number === ref.number;
+    if (
+      best === null ||
+      (match && !matched) ||
+      (match === matched && Math.abs(i - ref.index) < Math.abs(best - ref.index))
+    ) {
+      best = i;
+      matched = match;
+    }
+  }
+  return best;
 }
 const ref = (doc, index) =>
   index != null && doc?.blocks[index]

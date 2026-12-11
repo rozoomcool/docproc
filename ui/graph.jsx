@@ -1,4 +1,6 @@
 import React, {
+  memo,
+  useSyncExternalStore,
   createContext,
   useContext,
   useState,
@@ -37,11 +39,9 @@ import {
 } from 'lucide-react';
 import {
   node,
-  block,
   heading,
-  ordered,
+  graphIndex,
   connect,
-  incoming,
   id,
   mergeText,
   rules,
@@ -50,15 +50,12 @@ import {
 } from './model';
 import { Flags, Rule } from './dialogs';
 import { notify } from './live';
+import { cardsFor, syncCards, sameFields, shareEdges } from './canvas';
+import { useHandler } from './hooks';
 
 const Context = createContext(null);
 const colors = ['#008671', '#db5b24', '#ae40c8', '#4261e1', '#bb4079'];
 export const color = (p) => colors[(p.client?.charCodeAt(0) || 0) % colors.length];
-function title(s, k, docs) {
-  const n = node(s, k);
-  if (!n) return 'Вход недоступен';
-  return n.kind === 'block' ? heading(block(n, docs)) : rules[n.rule];
-}
 function Socket({ out = false, sid }) {
   return (
     <Handle
@@ -69,24 +66,29 @@ function Socket({ out = false, sid }) {
     />
   );
 }
-function Card({ id: key, data, selected }) {
-  const { sheet, update, docs, template, pick, modal, addEdge, remove, editEdge, peers, presence, job } =
-    useContext(Context);
-  const n = data.n;
-  const source = n?.kind === 'block',
+function CardContent({ id: key, data }) {
+  const { update, pick, modal, addEdge, remove, editEdge, presence } = useContext(Context);
+  const { n, meta, docName, inputs, mode, template, owner, phase } = data;
+  const source = n.kind === 'block',
     output = key === 'output',
-    templ = sheet.mode === 'template';
-  const inputs = output ? ordered(sheet, docs) : incoming(sheet, key);
-  const meta = source && block(n, docs);
-  const owner = peers.find((p) => p.selected === key || p.editing === key);
+    templ = mode === 'template';
+  const sections = useMemo(() => {
+    const groups = new Map();
+    if (templ)
+      inputs.forEach((e, i) => {
+        if (!groups.has(e.section)) groups.set(e.section, []);
+        groups.get(e.section).push({ e, i });
+      });
+    return groups;
+  }, [templ, inputs]);
+  // React Flow batches size measurements for the whole graph. Only a
+  // redistribution of ports at the same total height needs an explicit refresh.
   const updateInternals = useUpdateNodeInternals();
-  const card = useRef();
+  const previous = useRef(sections);
   useLayoutEffect(() => {
-    const observer = new ResizeObserver(() => updateInternals(key));
-    observer.observe(card.current);
-    updateInternals(key);
-    return () => observer.disconnect();
-  }, [key, updateInternals, templ, inputs.length, template?.id]);
+    if (templ && previous.current !== sections) updateInternals(key);
+    previous.current = sections;
+  }, [key, templ, sections, updateInternals]);
   function patch(p) {
     update((s) => {
       const t = node(s, key);
@@ -103,10 +105,10 @@ function Card({ id: key, data, selected }) {
         <span className="index">{i + 1}</span>
         <button
           className="clip grow"
-          title={title(sheet, e.source, docs) + ' · Настроить связь'}
+          title={e.label + ' · Настроить связь'}
           onClick={() => editEdge(e.id)}
         >
-          {title(sheet, e.source, docs)}
+          {e.label}
         </button>
         {e.rule !== 'direct' && <Sparkles size={13} title={rules[e.rule]} />}
         <button title="Отключить" onClick={() => unlink(e)}>
@@ -117,10 +119,7 @@ function Card({ id: key, data, selected }) {
   }
   return (
     <div
-      ref={card}
-      className={
-        'card ' + (output ? 'output' : source ? 'docnode' : 'transform') + (selected ? ' chosen' : '')
-      }
+      className={'card ' + (output ? 'output' : source ? 'docnode' : 'transform')}
       style={owner ? { outline: '2px solid ' + color(owner) } : {}}
     >
       {owner && (
@@ -135,13 +134,9 @@ function Card({ id: key, data, selected }) {
         <strong className="grow clip">
           {output ? 'Output' : source ? 'Исходный блок' : 'Преобразование'}
         </strong>
-        {job?.nodes?.[key] && (
-          <small className={'phase ' + job.nodes[key]}>
-            {
-              { queued: 'Ожидание', running: 'В работе', error: 'Ошибка', done: 'Готово' }[
-                job.nodes[key]
-              ]
-            }
+        {phase && (
+          <small className={'phase ' + phase}>
+            {{ queued: 'Ожидание', running: 'В работе', error: 'Ошибка', done: 'Готово' }[phase]}
           </small>
         )}
         {output ? (
@@ -157,7 +152,7 @@ function Card({ id: key, data, selected }) {
         <>
           <div className="sub clip">
             <FileText />
-            {docs.find((d) => d.id === n.doc)?.name}
+            {docName}
           </div>
           <button className="blocktitle nodrag" onClick={() => modal({ preview: meta })}>
             {heading(meta) || 'Нет документа'}
@@ -195,7 +190,7 @@ function Card({ id: key, data, selected }) {
           <select
             aria-label="Способ сборки"
             className="nodrag"
-            value={sheet.mode}
+            value={mode}
             onChange={(e) => {
               const mode = e.target.value;
               update((s) => (s.mode = mode));
@@ -212,7 +207,7 @@ function Card({ id: key, data, selected }) {
           )}
           {templ &&
             template?.blocks.map((b, i) => {
-              const items = inputs.filter((e) => e.section === i);
+              const items = sections.get(i) || [];
               return (
                 <div className="section" key={i}>
                   <div className="row">
@@ -222,7 +217,7 @@ function Card({ id: key, data, selected }) {
                     </b>
                     {items.length > 1 && <span className="index">{items.length}</span>}
                   </div>
-                  {items.map((e) => row(e, inputs.indexOf(e)))}
+                  {items.map(({ e, i }) => row(e, i))}
                 </div>
               );
             })}
@@ -242,15 +237,96 @@ function Card({ id: key, data, selected }) {
     </div>
   );
 }
-const types = { card: Card };
+// NodeWrapper positions the card. The contents don't depend on x/y or zoom.
+const types = { card: memo(CardContent, (prev, next) => prev.data === next.data) };
+const multiple = ['Shift', 'Control', 'Meta'];
+// Keep marker and style identities stable even when a node's coordinates change.
+const strokes = Object.fromEntries(
+  ['#ef6329', '#9460db', '#4775e8'].map((stroke) => [
+    stroke,
+    {
+      style: { stroke, strokeWidth: stroke === '#ef6329' ? 3 : 2 },
+      markerEnd: { type: MarkerType.ArrowClosed, color: stroke },
+    },
+  ]),
+);
+function PeerLayer({ stream, sheetId }) {
+  const peers = useSyncExternalStore(stream.subscribe, stream.read);
+  const remote = peers.filter((p) => p.sheet === sheetId && p.view === 'graph');
+  return (
+    <ViewportPortal>
+      {remote.map(
+        (p) =>
+          p.point && (
+            <React.Fragment key={p.client}>
+              {p.wire && (
+                <svg className="remoteWire">
+                  <line
+                    x1={p.wire.x}
+                    y1={p.wire.y}
+                    x2={p.point.x}
+                    y2={p.point.y}
+                    stroke={color(p)}
+                    strokeWidth={2}
+                  />
+                </svg>
+              )}
+              <div className="peer-cursor" style={{ left: p.point.x, top: p.point.y, color: color(p) }}>
+                <MousePointer2 fill={color(p)} />
+                <b style={{ background: color(p) }}>{String(p.name)}</b>
+              </div>
+            </React.Fragment>
+          ),
+      )}
+    </ViewportPortal>
+  );
+}
+function useCards(sheet, docs, template, peers, job, stream, flow) {
+  const models = useMemo(
+    () => cardsFor(sheet, docs, template, peers, job?.nodes),
+    [sheet, docs, template, peers, job?.nodes],
+  );
+  const last = useRef(models);
+  const remote = useRef(new Map());
+  useLayoutEffect(() => {
+    if (last.current === models) return;
+    last.current = models;
+    flow.setNodes((old) => syncCards(old, models, remote.current));
+  }, [models, flow]);
+  useEffect(() => {
+    function preview() {
+      const moved = new Map();
+      for (const p of stream.read()) {
+        if (p.sheet === sheet.id && p.view === 'graph' && p.drag?.position)
+          moved.set(p.drag.id, p.drag.position);
+      }
+      const prev = remote.current;
+      if (moved.size === prev.size && [...moved].every(([id, pos]) => sameFields(prev.get(id), pos)))
+        return;
+      remote.current = moved;
+      const reset = new Map();
+      for (const m of last.current) if (prev.has(m.id) && !moved.has(m.id)) reset.set(m.id, m.position);
+      flow.setNodes((nodes) =>
+        nodes.map((n) => {
+          const position = moved.get(n.id) || reset.get(n.id);
+          return !position || n.dragging || sameFields(position, n.position) ? n : { ...n, position };
+        }),
+      );
+    }
+    preview();
+    return stream.subscribe(preview);
+  }, [flow, stream, sheet.id]);
+  return models;
+}
+
 function Board(props) {
-  const { sheet, docs, template, update, peers, presence, editEdge, project, job } = props;
+  const { sheet, docs, template, update, peers, presence, editEdge, project, job, stream, flush } =
+    props;
   const flow = useReactFlow();
-  const [drag, setDrag] = useState({}),
-    [selection, select] = useState([]),
-    [edge, setEdge] = useState(null);
-  const host = useRef(),
-    start = useRef();
+  const nodes = useCards(sheet, docs, template, peers, job, stream, flow);
+  const selection = useRef([]);
+  const [edge, setEdge] = useState(null);
+  const host = useRef();
   const viewKey = 'view:' + project + ':' + sheet.id;
   const saved = useMemo(() => JSON.parse(localStorage.getItem(viewKey) || 'null'), [viewKey]);
   function initialView(instance) {
@@ -265,7 +341,26 @@ function Board(props) {
       });
     } else {
       requestAnimationFrame(() =>
-        requestAnimationFrame(() => instance.fitView({ padding: 0.15, maxZoom: 1 })),
+        requestAnimationFrame(async () => {
+          if (!host.current) return;
+          await instance.fitView({ padding: 0.15, maxZoom: 1 });
+          if (!host.current) return;
+          // A tall template can put every source outside the viewport even
+          // at minimum zoom. Start at its first card only on a fresh view.
+          const { x, y, zoom } = instance.getViewport();
+          if (zoom > 0.121) return;
+          const { width, height } = host.current.getBoundingClientRect();
+          const visible = sheet.nodes.some((n) => {
+            const cx = x + (n.x + 130) * zoom,
+              cy = y + (n.y + 36) * zoom;
+            return cx > 0 && cx < width && cy > 0 && cy < height;
+          });
+          if (!visible) {
+            const first = sheet.nodes[0];
+            const scale = Math.min(1, width / 940, height / 700);
+            instance.setViewport({ x: 48 - first.x * scale, y: 90 - first.y * scale, zoom: scale });
+          }
+        }),
       );
     }
   }
@@ -274,17 +369,17 @@ function Board(props) {
     window.addEventListener('fit-local', fit);
     return () => window.removeEventListener('fit-local', fit);
   }, []);
-  const remote = peers.filter((p) => p.sheet === sheet.id && p.view === 'graph');
+
   function remove(keys, edges) {
-    const dead = keys.filter((k) => k !== 'output');
-    if (!dead.length && !edges.length) return;
+    const dead = new Set(keys.filter((k) => k !== 'output'));
+    if (!dead.size && !edges.length) return;
     update((s) => {
-      s.nodes = s.nodes.filter((n) => !dead.includes(n.id));
+      s.nodes = s.nodes.filter((n) => !dead.has(n.id));
       s.edges = s.edges.filter(
-        (e) => !edges.includes(e.id) && !dead.includes(e.source) && !dead.includes(e.target),
+        (e) => !edges.includes(e.id) && !dead.has(e.source) && !dead.has(e.target),
       );
     });
-    select([]);
+    selection.current = [];
     setEdge(null);
     presence({ selected: null });
   }
@@ -296,7 +391,7 @@ function Board(props) {
       if (match) return editEdge(match.id);
     }
     const key = id();
-    const existing = connect(structuredClone(sheet), source, target, section, key);
+    const existing = connect({ ...sheet, edges: [...sheet.edges] }, source, target, section, key);
     if (existing !== key) return editEdge(existing);
     update((s) => connect(s, source, target, section, key));
   }
@@ -305,48 +400,40 @@ function Board(props) {
       if (!s.nodes.some((v) => v.id === n.id)) s.nodes.push(structuredClone(n));
     });
   }
-  const nodes = useMemo(
-    () =>
-      [...sheet.nodes, { id: 'output', x: sheet.x, y: sheet.y }].map((n) => {
-        const pos = drag[n.id] ||
-          remote.find((p) => p.drag?.id === n.id)?.drag?.position || { x: n.x, y: n.y };
-        return {
-          id: n.id,
-          type: 'card',
-          data: { n },
-          selected: selection.includes(n.id),
-          position: pos,
-        };
-      }),
-    [sheet, drag, peers, selection],
-  );
+  const byId = useMemo(() => new Map(sheet.nodes.map((n) => [n.id, n])), [sheet.nodes]);
+  const lastEdges = useRef([]);
   const edges = useMemo(
     () =>
-      sheet.edges.map((e) => {
-        const src = node(sheet, e.source),
-          flags = [
-            (e.tables ?? src.tables) === false ? '−табл.' : '',
-            (e.figures ?? src.figures) === false ? '−рис.' : '',
-          ].filter(Boolean);
-        const stroke = edge === e.id ? '#ef6329' : src.kind === 'transform' ? '#9460db' : '#4775e8';
-        return {
-          id: e.id,
-          source: e.source,
-          target: e.target,
-          selected: edge === e.id,
-          animated: job?.state === 'running' && job.node === e.source,
-          targetHandle:
-            sheet.mode === 'template' && template && e.section != null
-              ? 'section-' + e.section
-              : undefined,
-          label: [e.rule !== 'direct' ? rules[e.rule] : '', ...flags].filter(Boolean).join(' '),
-          style: { stroke, strokeWidth: edge === e.id ? 3 : 2 },
-          markerEnd: { type: MarkerType.ArrowClosed, color: stroke },
-          interactionWidth: 18,
-        };
-      }),
-    [sheet, edge, job, template],
+      shareEdges(
+        lastEdges.current,
+        sheet.edges.map((e) => {
+          const src = byId.get(e.source),
+            flags = [
+              (e.tables ?? src.tables) === false ? '−табл.' : '',
+              (e.figures ?? src.figures) === false ? '−рис.' : '',
+            ].filter(Boolean);
+          const stroke = edge === e.id ? '#ef6329' : src.kind === 'transform' ? '#9460db' : '#4775e8';
+          return {
+            id: e.id,
+            source: e.source,
+            target: e.target,
+            selected: edge === e.id,
+            animated: job?.state === 'running' && job.node === e.source,
+            targetHandle:
+              sheet.mode === 'template' && template && e.section != null
+                ? 'section-' + e.section
+                : undefined,
+            label: [e.rule !== 'direct' ? rules[e.rule] : '', ...flags].filter(Boolean).join(' '),
+            ...strokes[stroke],
+            interactionWidth: 18,
+          };
+        }),
+      ),
+    [byId, sheet.edges, sheet.mode, edge, job?.state, job?.node, template],
   );
+  useLayoutEffect(() => {
+    lastEdges.current = edges;
+  }, [edges]);
   function addTransform() {
     const r = host.current.getBoundingClientRect();
     const p = flow.screenToFlowPosition({ x: r.left + r.width * 0.47, y: r.top + r.height * 0.5 });
@@ -355,18 +442,19 @@ function Board(props) {
   }
   function layout() {
     update((s) => {
+      const { inputs } = graphIndex(s);
       let level = 0,
         remaining = new Set(s.nodes.map((n) => n.id));
       while (remaining.size) {
         const current = s.nodes.filter(
-          (n) => remaining.has(n.id) && incoming(s, n.id).every((e) => !remaining.has(e.source)),
+          (n) => remaining.has(n.id) && (inputs.get(n.id) || []).every((e) => !remaining.has(e.source)),
         );
         if (!current.length) break;
         let y = 40;
         for (const n of current) {
           n.x = level * 355 + 40;
           n.y = y;
-          y += n.kind === 'block' ? 235 : 305 + incoming(s, n.id).length * 34;
+          y += n.kind === 'block' ? 235 : 305 + (inputs.get(n.id) || []).length * 34;
           remaining.delete(n.id);
         }
         level++;
@@ -380,9 +468,9 @@ function Board(props) {
     function keydown(e) {
       if (e.target.closest('input,textarea,select,dialog') || document.querySelector('dialog[open]'))
         return;
-      if (e.key === 'Delete' || e.key === 'Backspace') remove(selection, edge ? [edge] : []);
+      if (e.key === 'Delete' || e.key === 'Backspace') remove(selection.current, edge ? [edge] : []);
       if (e.key === 'Escape') {
-        select([]);
+        flow.setNodes((nodes) => nodes.map((n) => (n.selected ? { ...n, selected: false } : n)));
         setEdge(null);
         presence({ selected: null, wire: null });
       }
@@ -393,13 +481,56 @@ function Board(props) {
   function point(e) {
     return flow.screenToFlowPosition({ x: e.clientX, y: e.clientY });
   }
-  function selectNode(keys) {
-    select(keys);
-    setEdge(null);
-    presence({ selected: keys[0] || null });
-  }
+  // Keep the command context independent of transient render props.
+  const commands = {
+    update: useHandler(update),
+    pick: useHandler(props.pick),
+    modal: props.modal,
+    addEdge: useHandler(addEdge),
+    remove: useHandler(remove),
+    editEdge: useHandler(editEdge),
+    presence: useHandler(presence),
+  };
+  const handlers = useRef(commands);
+  const onSelectionChange = useHandler(({ nodes }) => {
+    selection.current = nodes.map((n) => n.id);
+    if (nodes.length) setEdge(null);
+    presence({ selected: nodes[0]?.id || null });
+  });
+  const dragSeq = useRef(0);
+  const onDrag = useHandler((_, n) => {
+    dragSeq.current++;
+    presence({ drag: { id: n.id, position: n.position } });
+  });
+  const onChanges = useHandler((changes) => {
+    // React Flow applies intermediate positions and dimensions internally.
+    // Only the terminal change of a gesture (or keyboard move) is durable.
+    const moves = changes.filter((c) => c.type === 'position' && !c.dragging && c.position);
+    if (!moves.length) return;
+    const positions = new Map(moves.map((m) => [m.id, m.position]));
+    update((s) => {
+      for (const n of s.nodes) {
+        const p = positions.get(n.id);
+        if (p) {
+          n.x = p.x;
+          n.y = p.y;
+        }
+      }
+      const out = positions.get('output');
+      if (out) {
+        s.x = out.x;
+        s.y = out.y;
+      }
+    });
+    const seq = dragSeq.current;
+    flush()
+      .catch(notify)
+      .finally(() => {
+        if (seq === dragSeq.current) presence({ drag: null });
+      });
+  });
   return (
-    <Context.Provider value={{ ...props, peers: remote, addEdge, remove }}>
+    <Context.Provider value={handlers.current}>
       <div
         ref={host}
         className="graph"
@@ -431,7 +562,11 @@ function Board(props) {
           </button>
         </div>
         <ReactFlow
-          nodes={nodes}
+          defaultNodes={nodes}
+          onlyRenderVisibleElements={sheet.nodes.length > 80}
+          multiSelectionKeyCode={multiple}
+          onNodesChange={onChanges}
+          onSelectionChange={onSelectionChange}
           edges={edges}
           nodeTypes={types}
           minZoom={0.12}
@@ -449,32 +584,10 @@ function Board(props) {
             'edge.a11yDescription.default': 'Двойной щелчок открывает правило связи.',
           }}
           deleteKeyCode={null}
-          onNodeClick={(e, n) => selectNode(e.shiftKey ? [...new Set([...selection, n.id])] : [n.id])}
-          onPaneClick={() => selectNode([])}
-          onNodeDragStart={(_, n) => {
-            if (!selection.includes(n.id)) selectNode([n.id]);
-          }}
-          onNodeDrag={(_, n, list) => {
-            setDrag(Object.fromEntries(list.map((v) => [v.id, v.position])));
-            presence({ drag: { id: n.id, position: n.position } });
-          }}
-          onNodeDragStop={(_, n, list) => {
-            const positions = list.map((v) => [v.id, v.position]);
-            update((s) => {
-              for (const [k, v] of positions) {
-                const t = k === 'output' ? s : node(s, k);
-                if (t) {
-                  t.x = v.x;
-                  t.y = v.y;
-                }
-              }
-            });
-            setDrag({});
-            presence({ drag: null });
-          }}
+          onPaneClick={() => setEdge(null)}
+          onNodeDrag={onDrag}
           onConnectStart={(e) => {
-            start.current = point(e);
-            presence({ wire: start.current });
+            presence({ wire: point(e) });
           }}
           onConnectEnd={() => presence({ wire: null })}
           onConnect={(v) => {
@@ -484,42 +597,12 @@ function Board(props) {
               notify(e);
             }
           }}
-          onEdgeClick={(_, v) => {
-            select([]);
-            setEdge(v.id);
-          }}
+          onEdgeClick={(_, v) => setEdge(v.id)}
           onEdgeDoubleClick={(_, v) => editEdge(v.id)}
         >
           <Background gap={20} size={1.2} color="#c6cedd" />
           <Controls showInteractive={false} />
-          <ViewportPortal>
-            {remote.map(
-              (p) =>
-                p.point && (
-                  <React.Fragment key={p.client}>
-                    {p.wire && (
-                      <svg className="remoteWire">
-                        <line
-                          x1={p.wire.x}
-                          y1={p.wire.y}
-                          x2={p.point.x}
-                          y2={p.point.y}
-                          stroke={color(p)}
-                          strokeWidth={2}
-                        />
-                      </svg>
-                    )}
-                    <div
-                      className="peer-cursor"
-                      style={{ left: p.point.x, top: p.point.y, color: color(p) }}
-                    >
-                      <MousePointer2 fill={color(p)} />
-                      <b style={{ background: color(p) }}>{String(p.name)}</b>
-                    </div>
-                  </React.Fragment>
-                ),
-            )}
-          </ViewportPortal>
+          <PeerLayer stream={stream} sheetId={sheet.id} />
         </ReactFlow>
       </div>
     </Context.Provider>

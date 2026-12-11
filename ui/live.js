@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { createClient } from '@supabase/supabase-js';
 import { id } from './model';
+import { shareProject, sameFields } from './canvas';
+import { peerStream } from './hooks';
 import { inspect } from './local';
 
 export let config, cloud;
@@ -98,6 +100,7 @@ export function useProject(pid, user) {
     [status, setStatus] = useState('Подключение…'),
     [peers, setPeers] = useState([]),
     [tick, refresh] = useState(0);
+  const [stream] = useState(peerStream);
   const self = useRef({
     base: null,
     pending: [],
@@ -116,7 +119,7 @@ export function useProject(pid, user) {
         /* A concurrent deletion is resolved on commit. */
       }
     }
-    setState(draft);
+    setState((prev) => shareProject(prev, draft));
   }
   async function load() {
     const next = await projectState(pid);
@@ -132,7 +135,7 @@ export function useProject(pid, user) {
     if (next.rev > self.rev) {
       self.base = next;
       self.rev = next.rev;
-      setFiles({ ...self.cache });
+      setFiles((prev) => (sameFields(prev, self.cache) ? prev : { ...self.cache }));
       show();
     }
   }
@@ -190,7 +193,7 @@ export function useProject(pid, user) {
       return;
     }
     self.pending.push({ edit });
-    setState(copy);
+    setState((prev) => shareProject(prev, copy));
     setStatus('Сохранение…');
     clearTimeout(self.timer);
     self.timer = setTimeout(() => {
@@ -217,8 +220,24 @@ export function useProject(pid, user) {
       retry,
       remote = {},
       last = 0;
+    // Frequent coordinates go only to overlays. Keep the editor independent of
+    // pointer traffic, including heartbeats with unchanged selections.
+    let members = [];
     function publish() {
-      setPeers(Object.values(remote));
+      const current = Object.values(remote);
+      stream.publish(current);
+      const next = current.map(({ client, name, sheet, view, selected, editing }) => ({
+        client,
+        name,
+        sheet,
+        view,
+        selected,
+        editing,
+      }));
+      if (members.length !== next.length || next.some((p, i) => !sameFields(members[i], p))) {
+        members = next;
+        setPeers(next);
+      }
     }
     function receive(data) {
       if (!data || typeof data !== 'object') return;
@@ -336,11 +355,12 @@ export function useProject(pid, user) {
       clearInterval(timer);
       clearInterval(resync);
       clearTimeout(retry);
+      clearTimeout(self.raf);
       window.removeEventListener('beforeunload', beforeUnload);
       self.send({ left: client });
       if (channel) cloud.removeChannel(channel);
       socket.close();
     };
   }, [pid]);
-  return { state, files, keep, change, flush, load, status, peers, presence, tick };
+  return { state, files, keep, change, flush, load, status, peers, stream, presence, tick };
 }

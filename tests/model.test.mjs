@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { serialize, restore, mergeText, editText, ordered, connect } from '../ui/model.js';
+import { serialize, restore, mergeText, editText, ordered, connect, moveOutput } from '../ui/model.js';
 test('parallel text editing', () => {
   const init = editText(null, 'Идея');
   const a = editText(init, 'Идея!');
@@ -74,4 +74,30 @@ test('new graphs reject directional cycles and keep disconnects independent', ()
 });
 test('malformed imports cannot persist broken waiting state', () => {
   assert.throws(() => restore({ count: 5, version: 2, sources: {}, nodes: {}, edges: [] }, []));
+});
+
+test('a move replays against edge ids, preserving transform inputs and concurrent changes', () => {
+  const output = (id) => ({ id, target: 'output', source: id + '-node' });
+  const a = output('a'),
+    b = output('b'),
+    c = output('c');
+  const first = { id: '1', target: c.source },
+    second = { id: '2', target: c.source };
+  const s = { mode: 'new', edges: [a, first, b, second, c] };
+  const move = () => moveOutput(s, 'a', 'c', true);
+  s.edges.unshift(output('added'));
+  b.instruction = 'Оставить ссылки';
+  move();
+  assert.deepEqual(s.edges.slice(1), [first, b, second, c, a]);
+  move();
+  assert.deepEqual(s.edges.slice(1), [first, b, second, c, a]);
+  moveOutput(s, 'c', 'b', false);
+  assert.deepEqual(s.edges.slice(1), [first, c, b, second, a]);
+  assert.equal(s.edges[2], c);
+  s.edges.splice(2, 1);
+  move();
+  moveOutput(s, 'b', '1', false);
+  s.mode = 'template';
+  moveOutput(s, 'b', 'a', true);
+  assert.deepEqual(s.edges.slice(1), [first, b, second, a]);
 });

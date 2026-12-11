@@ -151,7 +151,7 @@ for (const n of (process.env.DRAG_BENCH || '').split(',').filter(Boolean).map(Nu
     test.setTimeout(180000);
     const cdp = await page.context().newCDPSession(page);
     await cdp.send('Performance.enable');
-    const ms = await openGraph(page, n, Math.max(1000, n), true);
+    const ms = await openGraph(page, n, Math.max(1000, n), process.env.DRAG_MODE !== 'new');
     console.log('load', n, Math.round(ms));
     await page.screenshot({ path: test.info().outputPath('board.png') });
     await measure(page, cdp, n, 32);
@@ -225,7 +225,8 @@ test('template wire follows the pointer, supports Escape and connects on drop', 
 test('moving Output keeps its links anchored through a save and reload', async ({ page }) => {
   await openGraph(page, 4, 10, true);
   const output = page.locator('.react-flow__node[data-id="output"]');
-  await expect(output).toBeInViewport({ ratio: 1 });
+  // Fractional React Flow zoom can round a fully visible ratio down to 0.99999988.
+  await expect(output).toBeInViewport({ ratio: 0.999999 });
   const header = await output.locator('.cardtop').boundingBox();
   const link = page.locator('.react-flow__edge-path').first();
   const old = await link.getAttribute('d');
@@ -242,4 +243,146 @@ test('moving Output keeps its links anchored through a save and reload', async (
   expect(await output.evaluate((el) => el.style.transform)).toBe(final);
   await expect(page.locator('.react-flow__edge-path')).toHaveCount(4);
   await expect(page.locator('.output .inrow')).toHaveCount(4);
+});
+
+// Check actual SVG endpoints, including the case where a reorder does not
+// trigger a ResizeObserver notification because the node height is unchanged.
+async function checkPorts(page, names) {
+  const rows = page.locator('.output .inrow');
+  await expect(rows.locator('.clip')).toHaveText(names);
+  await expect(page.locator('.output .next-input .react-flow__handle')).toHaveCount(1);
+  await expect
+    .poll(() =>
+      rows.evaluateAll((rows) => {
+        const ids = new Set();
+        for (const row of rows) {
+          const port = row.querySelector('.react-flow__handle');
+          if (!port) return false;
+          const id = port.dataset.handleid.slice('input-'.length);
+          if (!id || ids.has(id)) return false;
+          ids.add(id);
+          const path = document.querySelector(
+            `.react-flow__edge[data-id="${id}"] .react-flow__edge-path`,
+          );
+          if (!path) return false;
+          const end = path.getPointAtLength(path.getTotalLength()).matrixTransform(path.getScreenCTM());
+          const box = row.getBoundingClientRect();
+          const dot = port.getBoundingClientRect();
+          if (
+            Math.abs(end.y - box.top - box.height / 2) > 1 ||
+            Math.abs(end.x - dot.left) > 1 ||
+            Math.abs(end.y - dot.top - dot.height / 2) > 1
+          )
+            return false;
+        }
+        return true;
+      }),
+    )
+    .toBe(true);
+}
+
+test('separate Output ports follow drag, buttons and numbers through save, export and DOCX', async ({
+  page,
+}) => {
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  page.on('console', (m) => {
+    if (['error', 'warning'].includes(m.type())) errors.push(m.text());
+  });
+  await openGraph(page, 3, 6, false);
+  const rows = page.locator('.output .inrow');
+  const [a, b, c] = ['Раздел 1', 'Раздел 2', 'Раздел 3'];
+  await checkPorts(page, [a, b, c]);
+  const before = await rows
+    .locator('.react-flow__handle')
+    .evaluateAll((els) => els.map((el) => el.dataset.handleid));
+  const output = page.locator('[data-id="output"].react-flow__node');
+  const position = await output.evaluate((e) => e.style.transform);
+  const writes = [];
+  page.on('request', (r) => {
+    if (r.method() === 'PUT') writes.push(r.postDataJSON());
+  });
+  await page.getByRole('button', { name: 'Уменьшить' }).click();
+  const grip = await rows.first().locator('.order-grip').boundingBox();
+  const bottom = await rows.last().locator('.order-grip').boundingBox();
+  for (const cancel of [true, false]) {
+    await page.mouse.move(grip.x + grip.width / 2, grip.y + grip.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(bottom.x + bottom.width / 2, bottom.y + bottom.height / 2, { steps: 10 });
+    await expect(rows.last()).toHaveAttribute('data-drop', 'after');
+    expect(writes.length).toBe(0);
+    if (cancel) await page.keyboard.press('Escape');
+    await page.mouse.up();
+    await expect(page.locator('[data-drop],.sorting')).toHaveCount(0);
+    await checkPorts(page, cancel ? [a, b, c] : [b, c, a]);
+  }
+  await expect(page.locator('footer')).toContainText('Сохранено');
+  expect(writes).toHaveLength(1);
+  await expect(rows.last().locator('.react-flow__handle')).toHaveAttribute('data-handleid', before[0]);
+  await rows.last().hover();
+  await expect(page.locator('.react-flow__edge[data-traced]')).toHaveCount(1);
+  await expect(page.locator('.react-flow__node[data-traced]')).toContainText(a);
+  await rows.last().getByTitle('Переместить выше').click();
+  await checkPorts(page, [b, a, c]);
+  await rows.first().locator('.order-grip').press('ArrowDown');
+  await checkPorts(page, [a, b, c]);
+  const number = rows.last().locator('.order-number');
+  await number.fill('1');
+  await number.press('Enter');
+  await checkPorts(page, [c, a, b]);
+  expect(await output.evaluate((e) => e.style.transform)).toBe(position);
+  await expect(page.locator('footer')).toContainText('Сохранено');
+  await page.reload();
+  await checkPorts(page, [c, a, b]);
+  const file = page.waitForEvent('download');
+  await page.getByText('Сохранить схему', { exact: true }).click();
+  await page.getByLabel('Файл схемы').setInputFiles(await (await file).path());
+  await expect(page.locator('.tab')).toHaveCount(2);
+  await checkPorts(page, [c, a, b]);
+  await page.getByText('Начать обработку', { exact: true }).click();
+  const download = page.waitForEvent('download');
+  await page.getByText('Скачать', { exact: true }).click();
+  const text = execFileSync(
+    '.venv/bin/python',
+    [
+      '-c',
+      'import sys,docx; print("\\n".join(p.text for p in docx.Document(sys.argv[1]).paragraphs))',
+      await (await download).path(),
+    ],
+    { encoding: 'utf8' },
+  );
+  expect(text.match(/блока \d+/g)).toEqual(['блока 3', 'блока 1', 'блока 2']);
+  expect(errors).toEqual([]);
+});
+
+test('disconnect, reconnect and multiple wires to one template section use distinct ports', async ({
+  page,
+}) => {
+  await openGraph(page, 3, 6, true);
+  const rows = page.locator('.output .inrow');
+  const [a, b, c] = ['Раздел 1', 'Раздел 2', 'Раздел 3'];
+  const connectTo = async (target) => {
+    const from = await page.locator('.docnode .react-flow__handle-right').nth(1).boundingBox();
+    const to = await target.boundingBox();
+    await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(to.x + to.width / 2, to.y + to.height / 2, { steps: 12 });
+    await page.mouse.up();
+  };
+  await checkPorts(page, [a, b, c]);
+  await rows.nth(1).getByTitle('Отключить').click();
+  await checkPorts(page, [a, c]);
+  await connectTo(page.locator('.output [data-handleid="section-0"]'));
+  await expect(page.locator('.output .section').first().locator('.inrow')).toHaveCount(2);
+  await checkPorts(page, [a, b, c]);
+  await page.getByLabel('Способ сборки').selectOption('new');
+  await checkPorts(page, [a, c, b]);
+  await rows.last().getByTitle('Отключить').click();
+  await checkPorts(page, [a, c]);
+  await connectTo(page.locator('.output [data-handleid="append"]'));
+  await checkPorts(page, [a, c, b]);
+  await expect(rows.last().locator('.order-number')).toHaveValue('3');
+  await page.getByLabel('Способ сборки').selectOption('template');
+  await expect(page.locator('.output .warn')).toBeVisible();
+  await checkPorts(page, [a, c, b]);
 });

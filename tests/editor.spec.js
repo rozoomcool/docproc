@@ -196,6 +196,11 @@ test('concurrent text, movement, Output order, offline edits and reconnect', asy
   await expect(rows(peer)).toHaveCount(5);
   await expect(rows(page)).toHaveCount(5);
   expect(await rows(peer).allTextContents()).toEqual(await rows(page).allTextContents());
+  const original = await rows(page).locator('.clip').allTextContents();
+  await rows(page).last().locator('.order-grip').press('Home');
+  const reordered = [original.at(-1), ...original.slice(0, -1)];
+  await expect(rows(peer).locator('.clip')).toHaveText(reordered);
+  await expect(rows(page).locator('.clip')).toHaveText(reordered);
   await peer.context().setOffline(true);
   await textarea(peer).fill('Новое правило');
   await expect(peer.locator('footer')).toContainText('Не сохранено');

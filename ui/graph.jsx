@@ -31,7 +31,6 @@ import {
   Replace,
   Sparkles,
   Trash2,
-  X,
   Scan,
   ChevronRight,
   Link2,
@@ -52,17 +51,18 @@ import { Flags, Rule } from './dialogs';
 import { notify } from './live';
 import { cardsFor, syncCards, sameFields, shareEdges } from './canvas';
 import { useHandler } from './hooks';
+import { inputPort, InputRow, OutputList } from './output';
 
 const Context = createContext(null);
 const colors = ['#008671', '#db5b24', '#ae40c8', '#4261e1', '#bb4079'];
 export const color = (p) => colors[(p.client?.charCodeAt(0) || 0) % colors.length];
-function Socket({ out = false, sid }) {
+function Socket({ out = false, sid, title }) {
   return (
     <Handle
       type={out ? 'source' : 'target'}
       id={sid}
       position={out ? Position.Right : Position.Left}
-      title={out ? 'Выход' : 'Вход'}
+      title={title || (out ? 'Выход' : 'Вход')}
     />
   );
 }
@@ -86,9 +86,9 @@ function CardContent({ id: key, data }) {
   const updateInternals = useUpdateNodeInternals();
   const previous = useRef(sections);
   useLayoutEffect(() => {
-    if (templ && previous.current !== sections) updateInternals(key);
+    if (output && previous.current !== sections) updateInternals(key);
     previous.current = sections;
-  }, [key, templ, sections, updateInternals]);
+  }, [key, output, sections, updateInternals]);
   function patch(p) {
     update((s) => {
       const t = node(s, key);
@@ -101,20 +101,7 @@ function CardContent({ id: key, data }) {
   }
   function row(e, i) {
     return (
-      <div key={e.id} className="inrow nodrag">
-        <span className="index">{i + 1}</span>
-        <button
-          className="clip grow"
-          title={e.label + ' · Настроить связь'}
-          onClick={() => editEdge(e.id)}
-        >
-          {e.label}
-        </button>
-        {e.rule !== 'direct' && <Sparkles size={13} title={rules[e.rule]} />}
-        <button title="Отключить" onClick={() => unlink(e)}>
-          <X />
-        </button>
-      </div>
+      <InputRow key={e.id} edge={e} index={i} output={output} editEdge={editEdge} unlink={unlink} />
     );
   }
   return (
@@ -147,7 +134,7 @@ function CardContent({ id: key, data }) {
           </button>
         )}
       </div>
-      {!source && <Socket />}
+      {!source && !output && <Socket />}
       {source && (
         <>
           <div className="sub clip">
@@ -205,13 +192,19 @@ function CardContent({ id: key, data }) {
               {template?.name || 'Загрузить итоговый DOCX'}
             </button>
           )}
+          {!templ && inputs.length > 0 && (
+            <>
+              <div className="order-heading">Порядок в документе</div>
+              <OutputList inputs={inputs} update={update} editEdge={editEdge} unlink={unlink} />
+            </>
+          )}
           {templ &&
             template?.blocks.map((b, i) => {
               const items = sections.get(i) || [];
               return (
                 <div className="section" key={i}>
                   <div className="row">
-                    <Socket sid={'section-' + i} />
+                    <Socket sid={'section-' + i} title={'Подключить к разделу «' + heading(b) + '»'} />
                     <b className="grow clip" title={heading(b)}>
                       {heading(b)}
                     </b>
@@ -222,16 +215,32 @@ function CardContent({ id: key, data }) {
               );
             })}
           {templ && inputs.some((e) => e.section == null) && (
-            <p className="warn">Нажмите на вход и выберите раздел</p>
+            <p className="warn">Нажмите на название блока и выберите раздел</p>
           )}
-          {inputs.map((e, i) => (!templ || e.section == null) && row(e, i))}
-          {!inputs.length && (
-            <div className="emptyoutput">
-              <Link2 />
-              Подключите блок или результат преобразования
-            </div>
+          {templ && inputs.map((e, i) => e.section == null && row(e, i))}
+          <div className="next-input">
+            <Socket sid="append" title={templ ? 'Подключить без раздела' : 'Добавить в конец'} />
+            {inputs.length ? (
+              <div className="next-label">
+                <Plus /> {templ ? 'Подключить без раздела' : 'Добавить в конец'}
+              </div>
+            ) : (
+              <div className="emptyoutput">
+                <Link2 />
+                Подключите блок или результат преобразования
+              </div>
+            )}
+          </div>
+          {templ ? (
+            <small>Порядок задан разделами DOCX и исходниками</small>
+          ) : (
+            inputs.length > 1 && (
+              <small className="order-hint">
+                <GripVertical />
+                Перетащите строку или измените номер
+              </small>
+            )
           )}
-          <small>{templ ? 'Порядок разделов итогового DOCX' : 'По порядку подключения'}</small>
         </>
       )}
     </div>
@@ -419,17 +428,14 @@ function Board(props) {
             target: e.target,
             selected: edge === e.id,
             animated: job?.state === 'running' && job.node === e.source,
-            targetHandle:
-              sheet.mode === 'template' && template && e.section != null
-                ? 'section-' + e.section
-                : undefined,
+            targetHandle: e.target === 'output' ? inputPort(e.id) : undefined,
             label: [e.rule !== 'direct' ? rules[e.rule] : '', ...flags].filter(Boolean).join(' '),
             ...strokes[stroke],
             interactionWidth: 18,
           };
         }),
       ),
-    [byId, sheet.edges, sheet.mode, edge, job?.state, job?.node, template],
+    [byId, sheet.edges, edge, job?.state, job?.node],
   );
   useLayoutEffect(() => {
     lastEdges.current = edges;
@@ -592,7 +598,13 @@ function Board(props) {
           onConnectEnd={() => presence({ wire: null })}
           onConnect={(v) => {
             try {
-              addEdge(v.source, v.target, v.targetHandle ? Number(v.targetHandle.split('-')[1]) : null);
+              let section = null;
+              if (v.target === 'output' && sheet.mode === 'template') {
+                if (v.targetHandle?.startsWith('section-')) section = Number(v.targetHandle.slice(8));
+                else if (v.targetHandle?.startsWith('input-'))
+                  section = sheet.edges.find((e) => inputPort(e.id) === v.targetHandle)?.section ?? null;
+              }
+              addEdge(v.source, v.target, section);
             } catch (e) {
               notify(e);
             }

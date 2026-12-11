@@ -71,7 +71,7 @@ export function cardsFor(sheet, docs, template, peers, phases) {
       : n.kind === 'block'
         ? heading(byDoc.get(n.doc)?.blocks[n.block])
         : rules[n.rule];
-    return { id: e.id, rule: e.rule, section: e.section, label };
+    return { id: e.id, source: e.source, rule: e.rule, section: e.section, label };
   }
   function make({ x, y, ...n }) {
     const output = n.id === 'output';

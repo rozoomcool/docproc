@@ -82,6 +82,18 @@ export function ordered(s, docs, index = graphIndex(s)) {
     (a, b) => (a.section ?? Infinity) - (b.section ?? Infinity) || compare(rank(a), rank(b)),
   );
 }
+// Identify both ends by edge ID so a replay after a concurrent insert still
+// moves the intended input. The order of inputs to transforms never changes.
+export function moveOutput(s, edgeId, anchorId, after) {
+  if (s.mode === 'template' || edgeId === anchorId) return;
+  const find = (id) => s.edges.findIndex((e) => e.target === 'output' && e.id === id);
+  const from = find(edgeId);
+  const anchor = find(anchorId);
+  if (from < 0 || anchor < 0) return;
+  const to = anchor + (after ? 1 : 0) - (from < anchor ? 1 : 0);
+  const [edge] = s.edges.splice(from, 1);
+  s.edges.splice(to, 0, edge);
+}
 export function connect(s, source, target, section = null, edgeId = id()) {
   if (!node(s, source) || (target !== 'output' && node(s, target)?.kind !== 'transform'))
     throw Error('Недоступная нода');

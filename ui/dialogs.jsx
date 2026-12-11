@@ -13,7 +13,7 @@ import {
 import { api, download, notify } from './live';
 import { rules, heading, block, node, sources, editText, mergeText } from './model';
 
-export function Dialog({ title, close, children }) {
+export function Dialog({ title, close, children, locked = false }) {
   const ref = useRef();
   useEffect(() => {
     ref.current.showModal();
@@ -21,15 +21,19 @@ export function Dialog({ title, close, children }) {
   return (
     <dialog
       ref={ref}
-      onCancel={close}
+      aria-label={title}
+      onCancel={(e) => {
+        e.preventDefault();
+        if (!locked) close();
+      }}
       onClick={(e) => {
-        if (e.target === ref.current) close();
+        if (!locked && e.target === ref.current) close();
       }}
     >
       <div className="dialogBody">
         <div className="row">
           <h2 className="grow">{title}</h2>
-          <button aria-label="Закрыть" onClick={close}>
+          <button aria-label="Закрыть" disabled={locked} onClick={close}>
             <X />
           </button>
         </div>
@@ -38,6 +42,80 @@ export function Dialog({ title, close, children }) {
     </dialog>
   );
 }
+export function useActionDialog() {
+  const [request, ask] = useState(null);
+  return [ask, request && <ActionDialog {...request} close={() => ask(null)} />];
+}
+
+function ActionDialog({
+  title,
+  label,
+  initial = '',
+  maxLength = 100,
+  description,
+  action = 'Создать',
+  danger = false,
+  onSubmit,
+  close,
+}) {
+  const [value, setValue] = useState(initial);
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState('');
+  const input = useRef();
+  useEffect(() => {
+    input.current?.focus();
+    input.current?.select();
+  }, []);
+  const disabled = pending || (label && !value.trim());
+  async function submit(e) {
+    e.preventDefault();
+    if (disabled) return;
+    setPending(true);
+    setError('');
+    try {
+      await onSubmit(value.trim());
+      close();
+    } catch (e) {
+      setError(e.message || 'Не удалось выполнить действие');
+      setPending(false);
+    }
+  }
+  return (
+    <Dialog title={title} close={close} locked={pending}>
+      <form className="actionForm" onSubmit={submit}>
+        {description && <p>{description}</p>}
+        {label && (
+          <label>
+            {label}
+            <input
+              ref={input}
+              required
+              maxLength={maxLength}
+              value={value}
+              disabled={pending}
+              onChange={(e) => setValue(e.target.value)}
+            />
+          </label>
+        )}
+        {error && (
+          <p role="alert" className="warn">
+            {error}
+          </p>
+        )}
+        <div className="row end">
+          <button type="button" disabled={pending} onClick={close}>
+            Отмена
+          </button>
+          <button type="submit" className={danger ? 'outline danger' : 'primary'} disabled={disabled}>
+            {pending && <LoaderCircle className="spin" />}
+            {action}
+          </button>
+        </div>
+      </form>
+    </Dialog>
+  );
+}
+
 export function Flags({ value, meta, patch }) {
   return (
     <div className="flags nodrag nopan">
@@ -275,7 +353,7 @@ export function Settings({ settings, save, close }) {
   );
 }
 export const busy = (j) => ['running', 'queued'].includes(j?.state);
-export function Jobs({ jobs, pid, refresh, close }) {
+export function Jobs({ jobs, pid, refresh, close, ask }) {
   return (
     <Dialog title="Задания схемы" close={close}>
       {!jobs.length && <p>В этой схеме пока нет заданий.</p>}
@@ -303,12 +381,18 @@ export function Jobs({ jobs, pid, refresh, close }) {
               {!busy(j) && (
                 <button
                   aria-label="Удалить задание"
-                  onClick={async () => {
-                    if (confirm('Удалить задание и результат?')) {
-                      await api('jobs/' + j.id, undefined, pid, 'DELETE');
-                      refresh();
-                    }
-                  }}
+                  onClick={() =>
+                    ask({
+                      title: 'Удалить задание и результат?',
+                      description: j.name,
+                      action: 'Удалить',
+                      danger: true,
+                      onSubmit: async () => {
+                        await api('jobs/' + j.id, undefined, pid, 'DELETE');
+                        await refresh();
+                      },
+                    })
+                  }
                 >
                   <Trash2 />
                 </button>

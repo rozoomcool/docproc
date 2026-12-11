@@ -30,7 +30,7 @@ import {
   Pencil,
 } from 'lucide-react';
 import { api, boot, sign, config, logout, notify, upload, save, download, useProject } from './live';
-import { Dialog, EdgeEditor, Settings, Jobs, busy } from './dialogs';
+import { Dialog, EdgeEditor, Settings, Jobs, busy, useActionDialog } from './dialogs';
 import { Graph, color } from './graph';
 import { Mapping, Drop, FileRow, Details } from './map';
 import {
@@ -134,9 +134,6 @@ function Login({ done }) {
     </main>
   );
 }
-function nameFor(hint, initial = '') {
-  return prompt(hint, initial)?.trim().slice(0, 100);
-}
 async function demo(team) {
   const { id: pid } = await api('projects', { name: 'Демонстрация', team });
   const docs = [];
@@ -161,6 +158,7 @@ async function demo(team) {
   return pid;
 }
 function Home({ user, open, reload, team, choose }) {
+  const [ask, actionDialog] = useActionDialog();
   const [invite, set] = useState(''),
     [loading, wait] = useState(false);
   useEffect(() => {
@@ -171,21 +169,27 @@ function Home({ user, open, reload, team, choose }) {
   }, [team]);
   const current = user.teams.find((t) => t.id === team) || user.teams[0];
   const projects = user.projects.filter((p) => p.team === current.id);
-  async function createTeam() {
-    const name = nameFor('Название команды');
-    if (name) {
-      const { id } = await api('teams', { name });
-      await reload();
-      choose(id);
-    }
+  function createTeam() {
+    ask({
+      title: 'Создать команду',
+      label: 'Название команды',
+      onSubmit: async (name) => {
+        const { id } = await api('teams', { name });
+        await reload();
+        choose(id);
+      },
+    });
   }
-  async function createProject() {
-    const name = nameFor('Название проекта');
-    if (name) {
-      const { id } = await api('projects', { team: current.id, name });
-      await reload();
-      open(id);
-    }
+  function createProject() {
+    ask({
+      title: 'Новый проект',
+      label: 'Название проекта',
+      onSubmit: async (name) => {
+        const { id } = await api('projects', { team: current.id, name });
+        await reload();
+        open(id);
+      },
+    });
   }
   async function example() {
     wait(true);
@@ -224,10 +228,15 @@ function Home({ user, open, reload, team, choose }) {
           Создать команду
         </button>
         <button
-          onClick={() => {
-            const val = prompt('Вставьте ссылку или код приглашения');
-            if (val) join(val);
-          }}
+          onClick={() =>
+            ask({
+              title: 'Вступить в команду',
+              label: 'Ссылка или код приглашения',
+              maxLength: 2048,
+              action: 'Вступить',
+              onSubmit: join,
+            })
+          }
         >
           <UserPlus />
           Вступить в команду
@@ -324,6 +333,7 @@ function Home({ user, open, reload, team, choose }) {
           ))}
         </div>
       </main>
+      {actionDialog}
       {invite && (
         <Dialog title="Приглашение в команду" close={() => set('')}>
           <p>Ссылка действует 24 часа для одного участника. Передайте ее коллеге.</p>
@@ -466,7 +476,7 @@ function Library({
     </>
   );
 }
-function Tabs({ state, sheet, open, closed, setClosed, change, create }) {
+function Tabs({ state, sheet, open, closed, setClosed, change, create, ask }) {
   const [menu, show] = useState(false);
   function close(key) {
     const hidden = [...closed, key];
@@ -523,9 +533,19 @@ function Tabs({ state, sheet, open, closed, setClosed, change, create }) {
                 <button
                   title="Переименовать"
                   onClick={() => {
-                    const name = nameFor('Название схемы', s.name);
-                    if (name) change((d) => (d.sheets.find((v) => v.id === s.id).name = name));
                     show(false);
+                    ask({
+                      title: 'Переименовать схему',
+                      label: 'Название схемы',
+                      initial: s.name,
+                      action: 'Сохранить',
+                      onSubmit: (name) =>
+                        change((d) => {
+                          const target = d.sheets.find((v) => v.id === s.id);
+                          if (!target) throw Error('Схема удалена другим участником');
+                          target.name = name;
+                        }),
+                    });
                   }}
                 >
                   <Pencil />
@@ -542,11 +562,17 @@ function Tabs({ state, sheet, open, closed, setClosed, change, create }) {
                 <button
                   title="Удалить схему"
                   onClick={() => {
-                    if (confirm('Удалить схему «' + s.name + '»?')) {
-                      close(s.id);
-                      change((d) => (d.sheets = d.sheets.filter((v) => v.id !== s.id)));
-                    }
                     show(false);
+                    ask({
+                      title: 'Удалить схему?',
+                      description: s.name,
+                      action: 'Удалить',
+                      danger: true,
+                      onSubmit: () => {
+                        close(s.id);
+                        change((d) => (d.sheets = d.sheets.filter((v) => v.id !== s.id)));
+                      },
+                    });
                   }}
                 >
                   <Trash2 />
@@ -567,6 +593,7 @@ function useStored(key, initial) {
   return [value, set];
 }
 function Editor({ project, user, back }) {
+  const [ask, actionDialog] = useActionDialog();
   const pid = project.id;
   const { state, files, keep, change, flush, load, status, peers, presence, tick } = useProject(
     pid,
@@ -616,11 +643,18 @@ function Editor({ project, user, back }) {
     if (key) setClosed((prev) => prev.filter((k) => k !== key));
   }
   function create(previous) {
-    const name = previous
-      ? previous.name.slice(0, 115) + ' · копия'
-      : nameFor('Название схемы', 'Схема ' + (state.sheets.length + 1));
-    if (!name) return;
-    const s = previous ? { ...structuredClone(previous), id: id(), name } : fresh(name);
+    if (previous) {
+      const name = previous.name.slice(0, 115) + ' · копия';
+      return addSheet({ ...structuredClone(previous), id: id(), name });
+    }
+    ask({
+      title: 'Создать схему',
+      label: 'Название схемы',
+      initial: 'Схема ' + (state.sheets.length + 1),
+      onSubmit: (name) => addSheet(fresh(name)),
+    });
+  }
+  function addSheet(s) {
     change((d) => {
       if (!d.sheets.some((v) => v.id === s.id)) d.sheets.push(structuredClone(s));
     });
@@ -746,23 +780,22 @@ function Editor({ project, user, back }) {
     update((s) => replaceTarget(s, files[s.template], doc));
     if (lost) notify('Требуют повторного назначения: ' + lost);
   }
-  async function removeDoc(doc) {
+  function removeDoc(doc) {
     const impacted = state.sheets
       .filter((s) => s.nodes.some((n) => n.doc === doc.id))
       .map((s) => s.name);
-    if (
-      !confirm(
-        'Удалить «' +
-          doc.name +
-          '» и его связи? ' +
-          (impacted.length ? 'Затронуты схемы ' + impacted.join(', ') : ''),
-      )
-    )
-      return;
-    await flush();
-    await api('docs/' + doc.id, undefined, pid, 'DELETE');
-    await load();
-    if (selected === doc.id) select(null);
+    ask({
+      title: 'Удалить документ и его связи?',
+      description: doc.name + (impacted.length ? ' · Затронуты схемы ' + impacted.join(', ') : ''),
+      action: 'Удалить',
+      danger: true,
+      onSubmit: async () => {
+        await flush();
+        await api('docs/' + doc.id, undefined, pid, 'DELETE');
+        await load();
+        if (selected === doc.id) select(null);
+      },
+    });
   }
   async function run() {
     const ids = new Set(['output']);
@@ -783,15 +816,20 @@ function Editor({ project, user, back }) {
       (!settings.url || !settings.model || (!settings.key && settings.url.includes('zukko.pro')))
     )
       return modal('ai');
-    if (
-      ai &&
-      !confirm('Передать текст подключенных блоков в ' + settings.model + ' через ' + settings.url + '?')
-    )
-      return;
     const rev = await flush();
-    await api('run', { sheet: sheet.id, rev, ...(ai ? { ai: settings } : {}) }, pid);
-    await refresh();
-    modal('jobs');
+    async function start() {
+      await api('run', { sheet: sheet.id, rev, ...(ai ? { ai: settings } : {}) }, pid);
+      await refresh();
+      modal('jobs');
+    }
+    if (!ai) return start();
+    ask({
+      title: 'Передать текст в ИИ?',
+      description:
+        'Текст подключённых блоков будет отправлен в ' + settings.model + ' через ' + settings.url + '.',
+      action: 'Передать и запустить',
+      onSubmit: start,
+    });
   }
   useEffect(() => {
     function keys(e) {
@@ -947,7 +985,7 @@ function Editor({ project, user, back }) {
           />
         )}
         <section className="work">
-          <Tabs {...{ state, sheet, open, closed, setClosed, change, create }} />
+          <Tabs {...{ state, sheet, open, closed, setClosed, change, create, ask }} />
           {!sheet ? (
             <div className="blank">
               <Workflow />
@@ -1002,7 +1040,8 @@ function Editor({ project, user, back }) {
           close={close}
         />
       )}
-      {dialog === 'jobs' && <Jobs jobs={history} pid={pid} refresh={refresh} close={close} />}
+      {dialog === 'jobs' && <Jobs jobs={history} pid={pid} refresh={refresh} close={close} ask={ask} />}
+      {actionDialog}
       {dialog?.preview && (
         <Dialog title={heading(dialog.preview)} close={close}>
           <p className="preview">{dialog.preview.text || 'Блок пуст'}</p>

@@ -991,6 +991,11 @@ dialog::backdrop {
 dialog p {
   font-size: 13px;
 }
+.actionForm {
+  display: grid;
+  gap: 20px;
+  overflow-wrap: anywhere;
+}
 dialog .flags {
   gap: 20px;
 }

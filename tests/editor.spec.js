@@ -18,9 +18,10 @@ test('a shared graph, restored tabs, template and generated DOCX', async ({ brow
   peer.on('pageerror', (e) => errors.push(e.message));
   await visit(page, 'Alice');
   await visit(peer, 'Bob');
-  page.on('dialog', (d) => d.accept(d.message().includes('команд') ? 'Отдел' : 'Пример'));
   await page.screenshot({ path: 'test-results/home.png' });
   await page.getByText('Создать команду', { exact: true }).click();
+  await page.getByLabel('Название команды').fill('Отдел');
+  await page.getByRole('dialog').getByRole('button', { name: 'Создать', exact: true }).click();
   await page.getByText('Пригласить', { exact: true }).click();
   const link = await page.getByLabel('Ссылка-приглашение').inputValue();
   await page.keyboard.press('Escape');
@@ -48,8 +49,42 @@ test('a shared graph, restored tabs, template and generated DOCX', async ({ brow
   await page.screenshot({ path: 'test-results/map.png' });
   await page.getByText('Сформировать документ', { exact: true }).click();
   await expect(page.getByText('Скачать', { exact: true })).toHaveCount(2);
+  await page.getByRole('button', { name: 'Удалить задание' }).first().click();
+  const confirmation = page.getByRole('dialog', { name: 'Удалить задание и результат?' });
+  await confirmation.getByRole('button', { name: 'Удалить', exact: true }).click();
+  await expect(confirmation).not.toBeVisible();
+  await expect(page.getByText('Скачать', { exact: true })).toHaveCount(1);
   expect(errors).toEqual([]);
 });
+
+test('project form keeps the name on a server error and supports retry', async ({ page }) => {
+  await page.addInitScript(() => {
+    window.prompt = () => {
+      throw new Error('prompt is not supported');
+    };
+  });
+  await visit(page, 'Retry');
+  await page.route(
+    '**/api/projects',
+    (route) =>
+      route.fulfill({
+        status: 503,
+        json: { detail: 'Сервер временно недоступен' },
+      }),
+    { times: 1 },
+  );
+  await page.getByText('Создать первый проект').click();
+  const dialog = page.getByRole('dialog', { name: 'Новый проект' });
+  const input = dialog.getByLabel('Название проекта');
+  const create = dialog.getByRole('button', { name: 'Создать', exact: true });
+  await input.fill('Инструкции');
+  await create.click();
+  await expect(dialog.getByRole('alert')).toHaveText('Сервер временно недоступен');
+  await expect(input).toHaveValue('Инструкции');
+  await create.click();
+  await expect(page.locator('.projectname')).toHaveText('Инструкции');
+});
+
 test('from empty project to drag, connect, edit, export and restore', async ({ page }) => {
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message));
@@ -57,13 +92,15 @@ test('from empty project to drag, connect, edit, export and restore', async ({ p
     if (m.type() === 'error') errors.push(m.text());
   });
   await visit(page, 'Test');
-  page.on('dialog', (d) => d.accept('Моя схема'));
   await page.getByText('Новый проект', { exact: true }).click();
+  await page.getByLabel('Название проекта').fill('Мой проект');
+  await page.getByLabel('Название проекта').press('Enter');
   await page
     .getByLabel('Исходные файлы')
     .setInputFiles(['static/samples/Регламент.docx', 'static/samples/Техническое задание.docx']);
   await expect(page.locator('.fileRow')).toHaveCount(2);
   await page.getByRole('button', { name: 'Создать схему' }).last().click();
+  await page.getByLabel('Название схемы').press('Enter');
   const pane = page.locator('.react-flow__pane');
   await expect(pane).toBeVisible();
   await page
@@ -121,8 +158,9 @@ test('concurrent text, movement, Output order, offline edits and reconnect', asy
   const peer = await browser.newPage({ viewport: { width: 1480, height: 920 } });
   await visit(page, 'Writer');
   await visit(peer, 'Editor');
-  page.on('dialog', (d) => d.accept('Команда'));
   await page.getByText('Создать команду', { exact: true }).click();
+  await page.getByLabel('Название команды').fill('Отдел');
+  await page.getByRole('dialog').getByRole('button', { name: 'Создать', exact: true }).click();
   await page.getByText('Пригласить', { exact: true }).click();
   const link = await page.getByLabel('Ссылка-приглашение').inputValue();
   await page.keyboard.press('Escape');
@@ -174,13 +212,16 @@ test('a teammate sees a node moving, an unfinished wire, and its cancellation', 
   const other = await browser.newPage();
   await visit(page, 'First');
   await visit(other, 'Second');
-  page.on('dialog', (d) => d.accept('Team'));
   await page.getByText('Создать команду', { exact: true }).click();
+  await page.getByLabel('Название команды').fill('Отдел');
+  await page.getByRole('dialog').getByRole('button', { name: 'Создать', exact: true }).click();
   await page.getByText('Пригласить', { exact: true }).click();
   const link = await page.getByLabel('Ссылка-приглашение').inputValue();
   await page.keyboard.press('Escape');
-  await other.goto(link);
-  await other.getByText('Принять приглашение', { exact: true }).click();
+  await other.getByText('Вступить в команду', { exact: true }).click();
+  await other.getByLabel('Ссылка или код приглашения').fill(link);
+  await other.getByLabel('Ссылка или код приглашения').press('Enter');
+  await expect(other.getByRole('dialog')).not.toBeVisible();
   await page.getByText('Открыть пример', { exact: true }).click();
   await expect(page.locator('.react-flow__node')).toHaveCount(4);
   await other.reload();

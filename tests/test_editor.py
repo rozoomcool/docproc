@@ -1,0 +1,342 @@
+import time
+from io import BytesIO
+from pathlib import Path
+
+import pytest
+from docx import Document
+from fastapi.testclient import TestClient
+
+from app import ai, main
+
+samples = Path("static/samples")
+A, B, T = [
+    samples / (i + ".docx") for i in ("Техническое задание", "Регламент", "Руководство")
+]
+alice = {"X-Workspace": "a" * 64}
+bob = {"X-Workspace": "b" * 64}
+
+
+@pytest.fixture
+def client(tmp_path, monkeypatch):
+    monkeypatch.setattr(main, "DATA", tmp_path)
+    monkeypatch.delenv("SERVER", raising=False)
+    with TestClient(main.app, headers=alice) as c:
+        yield c
+
+
+def result(response):
+    assert response.is_success, response.text
+    return response.json()
+
+
+def create(c):
+    team = result(c.post("/api/teams", json={"name": "Работа"}))["id"]
+    key = result(c.post("/api/teams/" + team + "/invite"))["code"]
+    pid = result(c.post("/api/projects", json={"name": "Документы", "team": team}))[
+        "id"
+    ]
+    return pid, key
+
+
+def test_access_and_conflict(client):
+    c = client
+    assert result(c.get("/api/home"))["teams"][0]["name"] == "Personal Team"
+    assert len(result(c.get("/api/home"))["teams"]) == 1
+    pid, key = create(c)
+    url = "/api/projects/" + pid
+    assert c.get(url, headers=bob).status_code == 403
+    result(c.post("/api/join", json={"code": key}, headers=bob))
+    assert (
+        c.post(
+            "/api/join", json={"code": key}, headers={"X-Workspace": "c" * 64}
+        ).status_code
+        >= 400
+    )
+    old = result(c.get(url))
+    old["sheets"] = [{"id": "s", "name": "Рабочая"}]
+    result(c.put(url, json=old))
+    assert c.put(url, json=old, headers=bob).status_code == 409
+    assert result(c.get(url, headers=bob))["sheets"][0]["name"] == "Рабочая"
+    assert (
+        c.get(
+            "/api/docs", headers={"X-Workspace": "c" * 64, "X-Project": pid}
+        ).status_code
+        == 403
+    )
+
+
+def test_graph(client, monkeypatch):
+    c = client
+    pid, _ = create(c)
+    c.headers["X-Project"] = pid
+
+    def upload(path):
+        return result(
+            c.post("/api/docs", files={"file": (path.name, path.read_bytes())})
+        )["id"]
+
+    a, b, t = map(upload, [A, B, T])
+    nodes = [
+        dict(id="a", kind="block", doc=a, block=1),
+        dict(id="b", kind="block", doc=b, block=1),
+        dict(id="x", kind="transform", rule="custom", instruction="Этап 1"),
+        dict(id="y", kind="transform", rule="short"),
+    ]
+    edges = [
+        dict(id="1", source="b", target="output", section=0),
+        dict(id="2", source="a", target="x"),
+        dict(id="3", source="x", target="y"),
+        dict(id="4", source="y", target="output", section=0),
+    ]
+    sheet = dict(id="s", name="Проверка", nodes=nodes, edges=edges)
+    url = "/api/projects/" + pid
+    state = result(c.get(url))
+    state.update(docs=[a, b], sheets=[sheet, {"id": "other", "name": "Другой"}])
+    calls = []
+
+    def transform(cfg, flow, s, *args):
+        calls.append((flow.rule, s))
+        return flow.rule + " " + s
+
+    monkeypatch.setattr(ai, "transform", transform)
+
+    def run():
+        saved = result(c.put(url, json=state))
+        state.update(rev=saved["rev"])
+        job = result(c.post("/api/run", json={"sheet": "s", "rev": state["rev"]}))
+        for _ in range(120):
+            row = result(c.get("/api/jobs"))[0]
+            if row["state"] in ("done", "error"):
+                break
+            time.sleep(0.025)
+        assert row["state"] == "done", row
+        assert row["sheet"] == "s"
+        response = c.get("/api/jobs/" + job["id"])
+        return Document(BytesIO(response.content))
+
+    out = run()
+    assert [r for r, _ in calls] == ["custom", "short"] and calls[1][1].startswith(
+        "custom "
+    )
+    assert len(out.inline_shapes) == len(out.tables) == 1
+    assert out.paragraphs[0].text.startswith("Убедитесь")
+    assert any(p.text.startswith("short custom ") for p in out.paragraphs)
+    sheet.update(mode="template", template=t)
+    edges[0]["figures"] = False
+    out = run()
+    assert len(out.inline_shapes) == 0
+    text = " ".join(p.text for p in out.paragraphs)
+    assert text.index("short custom") < text.index("Убедитесь")
+    assert "Рисунок 1 –" not in text
+    edges.append(dict(id="5", source="y", target="x"))
+    assert c.put(url, json=state).status_code == 400
+
+
+def test_server_login(client, monkeypatch):
+    monkeypatch.setenv("SERVER", "1")
+    assert client.get("/api/home").status_code == 401
+    form = dict(
+        email="example@example.test", password="test-unrelated-password", name="Первая"
+    )
+    token = result(client.post("/api/register", json=form))["token"]
+    headers = {"Authorization": "Bearer " + token}
+    assert result(client.get("/api/home", headers=headers))["name"] == "Первая"
+    result(client.post("/api/logout", headers=headers))
+    assert client.get("/api/home", headers=headers).status_code == 401
+    assert result(client.post("/api/login", json=form))["token"] != token
+
+
+def test_delete_and_unauthorized_websocket(client):
+    from starlette.websockets import WebSocketDisconnect
+
+    c = client
+    pid, invite = create(c)
+    with pytest.raises(WebSocketDisconnect):
+        with c.websocket_connect(
+            "/api/live/" + pid, headers={"origin": "http://testserver"}
+        ) as ws:
+            ws.send_json({"workspace": bob["X-Workspace"]})
+            ws.receive_json()
+    result(c.post("/api/join", json={"code": invite}, headers=bob))
+    c.headers["X-Project"] = pid
+    doc = result(c.post("/api/docs", files={"file": (A.name, A.read_bytes())}))
+    link = "/api/docs/" + doc["id"]
+    assert c.get(link, headers={"X-Workspace": "d" * 64}).status_code == 403
+    url = "/api/projects/" + pid
+    body = result(c.get(url))
+    body.update(
+        docs=[doc["id"]],
+        sheets=[
+            dict(
+                id="s",
+                name="Проверка",
+                nodes=[dict(id="n", kind="block", doc=doc["id"])],
+                edges=[dict(id="e", source="n", target="output")],
+            )
+        ],
+    )
+    result(c.put(url, json=body))
+    assert c.post("/api/run", json={"rev": 0, "sheet": "s"}).status_code == 409
+    result(c.delete(link))
+    state = result(c.get(url, headers=bob))
+    assert (
+        state["docs"]
+        == state["sheets"][0]["nodes"]
+        == state["sheets"][0]["edges"]
+        == []
+    )
+
+
+def test_supabase_auth_and_private_channel(client, monkeypatch):
+    import httpx
+
+    from app import workspace
+
+    monkeypatch.setenv("SERVER", "1")
+    monkeypatch.setenv("SUPABASE_URL", "https://example.test")
+    monkeypatch.setenv("SUPABASE_PUBLISHABLE_KEY", "public-test")
+    monkeypatch.setenv("SUPABASE_SECRET_KEY", "sb_secret_test")
+
+    def user(url, headers, **kwargs):
+        assert url == "https://example.test/auth/v1/user"
+        assert headers["apikey"] == "public-test"
+        return httpx.Response(
+            200,
+            json={
+                "id": "12345678-1234-1234-1234-123456789abc",
+                "user_metadata": {"name": "Алекс"},
+            },
+        )
+
+    def grant(url, headers, json, **kwargs):
+        assert url == "https://example.test/rest/v1/docproc_channels"
+        assert headers["apikey"] == "sb_secret_test"
+        assert json == {
+            "project": pid,
+            "member": "12345678-1234-1234-1234-123456789abc",
+        }
+        return httpx.Response(201)
+
+    monkeypatch.setattr(workspace.httpx, "get", user)
+    monkeypatch.setattr(workspace.httpx, "post", grant)
+    assert "sb_secret" not in client.get("/api/config").text
+    client.headers["Authorization"] = "Bearer signed"
+    pid, _ = create(client)
+    assert result(client.post("/api/projects/" + pid + "/channel"))["enabled"]
+
+
+def test_snapshot_survives_file_removal(client, monkeypatch):
+    from threading import Event
+
+    started, release = Event(), Event()
+
+    def model(*args):
+        started.set()
+        release.wait(5)
+        return "Ответ"
+
+    monkeypatch.setattr(ai, "call", model)
+    pid, _ = create(client)
+    client.headers["X-Project"] = pid
+    doc = result(client.post("/api/docs", files={"file": (A.name, A.read_bytes())}))
+    body = dict(
+        docs=[doc["id"]],
+        sheets=[
+            dict(
+                id="s",
+                name="Снимок",
+                nodes=[dict(id="n", kind="block", doc=doc["id"])],
+                edges=[dict(id="e", source="n", target="output", rule="short")],
+            )
+        ],
+    )
+    url = "/api/projects/" + pid
+    rev = result(client.put(url, json=body))["rev"]
+    job = result(
+        client.post(
+            "/api/run",
+            json={"rev": rev, "sheet": "s", "ai": {"key": "never-persist-this-value"}},
+        )
+    )
+    assert started.wait(3)
+    result(client.delete("/api/docs/" + doc["id"]))
+    release.set()
+    for _ in range(150):
+        row = result(client.get("/api/jobs"))[0]
+        if row["state"] == "done":
+            break
+        time.sleep(0.02)
+    assert row["state"] == "done"
+    doc = Document(BytesIO(client.get("/api/jobs/" + job["id"]).content))
+    assert doc.paragraphs[0].text == "Ответ"
+    assert b"never-persist-this-value" not in (main.DATA / "app.sqlite").read_bytes()
+
+
+def test_multi_input_transform_and_filter(client, monkeypatch):
+    c = client
+    pid, _ = create(c)
+    c.headers["X-Project"] = pid
+
+    def upload(p):
+        return result(c.post("/api/docs", files={"file": (p.name, p.read_bytes())}))[
+            "id"
+        ]
+
+    a, b = upload(A), upload(B)
+    nodes = [
+        dict(id="n", kind="block", doc=a, block=1),
+        dict(id="m", kind="block", doc=b, block=1),
+        dict(id="mix", kind="transform", rule="custom", instruction="Исправь"),
+    ]
+    edges = [
+        dict(id="1", source="m", target="mix", figures=False),
+        dict(id="2", source="n", target="mix"),
+        dict(id="3", source="mix", target="output"),
+        dict(id="4", source="m", target="output"),
+    ]
+    rev = result(
+        c.put(
+            "/api/projects/" + pid,
+            json={
+                "docs": [a, b],
+                "sheets": [dict(id="s", name="Общий", nodes=nodes, edges=edges)],
+            },
+        )
+    )["rev"]
+    calls = []
+
+    def transform(cfg, rule, text, *args):
+        calls.append(text)
+        return text
+
+    monkeypatch.setattr(ai, "transform", transform)
+    job = result(c.post("/api/run", json={"sheet": "s", "rev": rev}))
+    for _ in range(120):
+        row = result(c.get("/api/jobs"))[0]
+        if row["state"] in ("done", "error"):
+            break
+        time.sleep(0.025)
+    assert row["state"] == "done", row
+    assert len(calls) == 1
+    assert calls[0].startswith("Убедитесь") and "Для запуска" in calls[0]
+    assert "Рисунок 1" not in calls[0] and "Таблица 1" not in calls[0]
+    doc = Document(BytesIO(c.get("/api/jobs/" + job["id"]).content))
+    assert len(doc.inline_shapes) == len(doc.tables) == 1
+    assert row["nodes"]["mix"] == "done" and row["nodes"]["output"] == "done"
+
+
+@pytest.mark.parametrize("status,attempts", [(401, 1), (404, 1), (503, 3)])
+def test_retry_policy(monkeypatch, status, attempts):
+    import httpx
+
+    calls = []
+
+    def send(self, *args, **kw):
+        calls.append(kw)
+        return httpx.Response(status)
+
+    monkeypatch.setattr(ai.httpx.Client, "post", send)
+    monkeypatch.setattr(ai.time, "sleep", lambda n: None)
+    with pytest.raises(ValueError):
+        ai.call(ai.Settings(), [{"role": "user", "content": "Проверка"}])
+    assert len(calls) == attempts

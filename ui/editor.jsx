@@ -1,0 +1,1128 @@
+import React, { useEffect, useRef, useState } from 'react';
+import { createRoot } from 'react-dom/client';
+import {
+  Plus,
+  Users,
+  ChevronRight,
+  LogOut,
+  UserPlus,
+  Folder,
+  Copy,
+  ArrowUpRight,
+  Boxes,
+  Download,
+  FileUp,
+  History,
+  Workflow,
+  PanelLeft,
+  FileOutput,
+  Play,
+  BookOpen,
+  Upload,
+  X,
+  Search,
+  Eye,
+  Menu,
+  FileText,
+  GitCompareArrows,
+  Check,
+  Trash2,
+  Pencil,
+} from 'lucide-react';
+import { api, boot, sign, config, logout, notify, upload, save, download, useProject } from './live';
+import { Dialog, EdgeEditor, Settings, Jobs, busy } from './dialogs';
+import { Graph, color } from './graph';
+import { Mapping, Drop, FileRow, Details } from './map';
+import {
+  id,
+  fresh,
+  blockNode,
+  heading,
+  serialize,
+  restore,
+  replaceTarget,
+  connect,
+  incoming,
+} from './model';
+import '@xyflow/react/dist/style.css';
+import './style.css';
+
+const brand = (
+  <div className="brand">
+    <img src="/logo.svg" alt="" width="31" />
+    Связка
+  </div>
+);
+const linkCode = () => (location.hash.startsWith('#join=') ? location.hash.slice(6) : '');
+function Notice() {
+  const [msg, set] = useState('');
+  useEffect(() => {
+    let timer;
+    function show(e) {
+      set(e.detail);
+      clearTimeout(timer);
+      timer = setTimeout(() => set(''), 6500);
+    }
+    window.addEventListener('notice', show);
+    return () => window.removeEventListener('notice', show);
+  }, []);
+  useEffect(() => {
+    if (!msg) return;
+    const d = document.querySelector('dialog[open]');
+    if (d) {
+      const t = document.createElement('div');
+      t.className = 'toast';
+      t.textContent = msg;
+      d.appendChild(t);
+      return () => t.remove();
+    }
+  }, [msg]);
+  return (
+    msg && (
+      <div className="toast" role="status" onClick={() => set('')}>
+        {msg}
+      </div>
+    )
+  );
+}
+function Login({ done }) {
+  const [register, toggle] = useState(false),
+    [wait, set] = useState(false);
+  return (
+    <main className="login">
+      <form
+        onSubmit={async (e) => {
+          e.preventDefault();
+          set(true);
+          try {
+            await sign(register ? 'register' : 'login', Object.fromEntries(new FormData(e.target)));
+            await done();
+          } finally {
+            set(false);
+          }
+        }}
+      >
+        {brand}
+        <h1>{register ? 'Регистрация' : 'Вход в рабочую область'}</h1>
+        {register && (
+          <label>
+            Имя
+            <input name="name" required maxLength={60} />
+          </label>
+        )}
+        <label>
+          Почта
+          <input type="email" name="email" autoComplete="email" required />
+        </label>
+        <label>
+          Пароль
+          <input
+            name="password"
+            type="password"
+            minLength={8}
+            required
+            autoComplete={register ? 'new-password' : 'current-password'}
+          />
+        </label>
+        <button className="primary" disabled={wait}>
+          {register ? 'Зарегистрироваться' : 'Войти'}
+        </button>
+        <button type="button" onClick={() => toggle(!register)}>
+          {register ? 'Уже есть аккаунт' : 'Создать аккаунт'}
+        </button>
+      </form>
+    </main>
+  );
+}
+function nameFor(hint, initial = '') {
+  return prompt(hint, initial)?.trim().slice(0, 100);
+}
+async function demo(team) {
+  const { id: pid } = await api('projects', { name: 'Демонстрация', team });
+  const docs = [];
+  for (const name of ['Техническое задание', 'Регламент', 'Руководство']) {
+    const resp = await fetch('/samples/' + name + '.docx');
+    docs.push(await upload(new File([await resp.blob()], name + '.docx'), pid));
+  }
+  const s = fresh('Условия запуска');
+  s.template = docs[2].id;
+  s.x = 525;
+  s.y = 157;
+  for (const [doc, idx, section] of [
+    [0, 0, 0],
+    [0, 1, 1],
+    [1, 1, 2],
+  ]) {
+    const n = blockNode(docs[doc].id, idx, 40, 30 + s.nodes.length * 220);
+    if (!s.nodes.some((v) => v.id === n.id)) s.nodes.push(structuredClone(n));
+    connect(s, n.id, 'output', section);
+  }
+  await save(pid, { rev: 0, docs: docs.slice(0, 2).map((d) => d.id), sheets: [s] });
+  return pid;
+}
+function Home({ user, open, reload, team, choose }) {
+  const [invite, set] = useState(''),
+    [loading, wait] = useState(false);
+  useEffect(() => {
+    const timer = setInterval(() => {
+      if (!document.hidden) reload();
+    }, 7000);
+    return () => clearInterval(timer);
+  }, [team]);
+  const current = user.teams.find((t) => t.id === team) || user.teams[0];
+  const projects = user.projects.filter((p) => p.team === current.id);
+  async function createTeam() {
+    const name = nameFor('Название команды');
+    if (name) {
+      const { id } = await api('teams', { name });
+      await reload();
+      choose(id);
+    }
+  }
+  async function createProject() {
+    const name = nameFor('Название проекта');
+    if (name) {
+      const { id } = await api('projects', { team: current.id, name });
+      await reload();
+      open(id);
+    }
+  }
+  async function example() {
+    wait(true);
+    try {
+      const id = await demo(current.id);
+      await reload();
+      open(id);
+    } finally {
+      wait(false);
+    }
+  }
+  async function join(code) {
+    const { id } = await api('join', { code: code.split('#join=').at(-1).trim() });
+    history.replaceState(null, '', '/');
+    await reload();
+    choose(id);
+  }
+  return (
+    <div className="home">
+      <aside>
+        {brand}
+        <div className="caption">Команды</div>
+        {user.teams.map((t) => (
+          <button
+            key={t.id}
+            className={t.id === current.id ? 'active' : ''}
+            onClick={() => choose(t.id)}
+          >
+            <span className="avatar">{t.name[0]}</span>
+            <span className="clip grow">{t.name}</span>
+            <small>{t.count}</small>
+          </button>
+        ))}
+        <button onClick={createTeam}>
+          <Plus />
+          Создать команду
+        </button>
+        <button
+          onClick={() => {
+            const val = prompt('Вставьте ссылку или код приглашения');
+            if (val) join(val);
+          }}
+        >
+          <UserPlus />
+          Вступить в команду
+        </button>
+        <div className="grow" />
+        <div className="account row">
+          <span className="avatar">{user.name[0]}</span>
+          <div className="grow clip">
+            {user.name}
+            <small>{config.server ? 'Сервер' : 'Локально'}</small>
+          </div>
+          {config.server && (
+            <button title="Выйти" onClick={logout}>
+              <LogOut />
+            </button>
+          )}
+        </div>
+      </aside>
+      <main>
+        <div className="row">
+          <span className="crumb">
+            <Users />
+            {current.name}
+          </span>
+          <div className="grow" />
+          {current.creator === user.id && !current.personal && (
+            <button
+              className="outline"
+              onClick={async () => {
+                const { code } = await api('teams/' + current.id + '/invite', {});
+                set(location.origin + '/#join=' + code);
+              }}
+            >
+              <UserPlus />
+              Пригласить
+            </button>
+          )}
+        </div>
+        <div className="row bigtitle">
+          <h1 className="grow">
+            Проекты <small>{projects.length}</small>
+          </h1>
+          <button disabled={loading} onClick={example}>
+            <BookOpen />
+            {loading ? 'Загрузка…' : 'Открыть пример'}
+          </button>
+          <button className="primary" onClick={createProject}>
+            <Plus />
+            Новый проект
+          </button>
+        </div>
+        {!projects.length && (
+          <div className="welcome">
+            <div>
+              <small>ПЕРВЫЕ ШАГИ</small>
+              <h2>Соберите документ из разделов DOCX</h2>
+              <p>Загрузите исходники в проект, перетащите блоки на холст и подключите их к Output.</p>
+              <button className="outline" onClick={createProject}>
+                Создать первый проект <ArrowUpRight />
+              </button>
+            </div>
+            <div className="sketch" aria-hidden="true">
+              <svg viewBox="0 0 300 180">
+                <path
+                  d="M75 48 C175 48 110 90 218 90 M75 132 C175 132 110 90 218 90"
+                  fill="none"
+                  stroke="#698af9"
+                  strokeWidth="2"
+                />
+              </svg>
+              <span>
+                <Boxes />
+              </span>
+              <span>
+                <FileText />
+              </span>
+              <span>
+                <FileOutput />
+              </span>
+            </div>
+          </div>
+        )}
+        <div className="projects">
+          {projects.map((p) => (
+            <button className="project" key={p.id} onClick={() => open(p.id)}>
+              <div className="row">
+                <Folder />
+                <div className="grow" />
+                <ArrowUpRight />
+              </div>
+              <b className="clip">{p.name}</b>
+              <small>{current.name}</small>
+            </button>
+          ))}
+        </div>
+      </main>
+      {invite && (
+        <Dialog title="Приглашение в команду" close={() => set('')}>
+          <p>Ссылка действует 24 часа для одного участника. Передайте ее коллеге.</p>
+          <label>
+            Ссылка-приглашение
+            <input readOnly onFocus={(e) => e.target.select()} value={invite} />
+          </label>
+          <button
+            className="primary"
+            onClick={async () => {
+              await navigator.clipboard.writeText(invite);
+              set('');
+              notify('Ссылка скопирована');
+            }}
+          >
+            <Copy />
+            Скопировать ссылку
+          </button>
+        </Dialog>
+      )}
+      {linkCode() && (
+        <Dialog
+          title="Вас пригласили в команду"
+          close={() => {
+            history.replaceState(null, '', '/');
+            reload();
+          }}
+        >
+          <button className="primary" onClick={() => join(linkCode())}>
+            Принять приглашение
+          </button>
+        </Dialog>
+      )}
+    </div>
+  );
+}
+function Library({
+  docs,
+  selected,
+  select,
+  pickDocs,
+  onFiles,
+  removeDoc,
+  modal,
+  update,
+  sheet,
+  loading,
+  provisional,
+}) {
+  const [q, set] = useState('');
+  const d = provisional || docs.find((doc) => doc.id === selected);
+  const key = q.trim().toLowerCase();
+  function add(i) {
+    if (provisional) return notify('Дождитесь проверки документа');
+    if (!sheet) return notify('Сначала создайте или откройте схему');
+    const n = blockNode(d.id, i, 40, 40 + sheet.nodes.filter((n) => n.kind === 'block').length * 222);
+    update((s) => {
+      if (!s.nodes.some((v) => v.id === n.id)) s.nodes.push(structuredClone(n));
+    });
+    window.dispatchEvent(new Event('fit-local'));
+  }
+  return (
+    <>
+      <Drop className="column library" onFiles={onFiles}>
+        <div className="row pad">
+          <h3 className="grow">Документы</h3>
+          <span className="index">{docs.length}</span>
+        </div>
+        <div className="scroll">
+          <button className="drop" onClick={pickDocs}>
+            <Upload />
+            <b>Добавить DOCX</b>
+            <span>или перетащите файлы</span>
+          </button>
+          {loading && <p className="pad">{loading}</p>}
+          {docs.map((v, i) => (
+            <FileRow
+              key={v.id}
+              index={i}
+              doc={v}
+              active={v === d}
+              open={v === d}
+              remove={removeDoc}
+              toggle={() => select(v === d ? '' : v.id)}
+            />
+          ))}
+        </div>
+      </Drop>
+      <div className="column blocks">
+        <div className="row pad">
+          <h3 className="grow">Блоки</h3>
+          <span className="index">{d?.blocks.length || 0}</span>
+        </div>
+        {d && (
+          <div className="search">
+            <Search />
+            <input placeholder="Найти блок" value={q} onChange={(e) => set(e.target.value)} />
+          </div>
+        )}
+        <div className="scroll">
+          {!d ? (
+            <p className="pad">Выберите документ слева, чтобы увидеть его блоки.</p>
+          ) : !d.blocks.length ? (
+            <p className="pad">Заголовки не найдены</p>
+          ) : (
+            d.blocks.map(
+              (b, i) =>
+                (heading(b) + ' ' + b.text).toLowerCase().includes(key) && (
+                  <div
+                    className="blockRow"
+                    draggable={!provisional}
+                    key={i}
+                    onDragStart={(e) => {
+                      e.dataTransfer.effectAllowed = 'copy';
+                      e.dataTransfer.setData(
+                        'application/x-docproc',
+                        JSON.stringify({ doc: d.id, index: i }),
+                      );
+                    }}
+                  >
+                    <button className="clip" title={heading(b)} onClick={() => add(i)}>
+                      {heading(b)}
+                    </button>
+                    <div className="row">
+                      {provisional ? <small>Проверка…</small> : <Details b={b} />}
+                      <div className="grow" />
+                      <button title="Исходный текст" onClick={() => modal({ preview: b })}>
+                        <Eye />
+                      </button>
+                      <button title="На холст" onClick={() => add(i)}>
+                        <Plus />
+                      </button>
+                    </div>
+                  </div>
+                ),
+            )
+          )}
+        </div>
+      </div>
+    </>
+  );
+}
+function Tabs({ state, sheet, open, closed, setClosed, change, create }) {
+  const [menu, show] = useState(false);
+  function close(key) {
+    const hidden = [...closed, key];
+    setClosed(hidden);
+    if (sheet?.id === key) open(state.sheets.find((s) => !hidden.includes(s.id))?.id || '');
+  }
+  return (
+    <div className="tabs row">
+      <button title="Все схемы" onClick={() => show(!menu)}>
+        <Menu />
+      </button>
+      <div className="tabsScroll">
+        {state.sheets
+          .filter((s) => !closed.includes(s.id))
+          .map((s) => (
+            <div key={s.id} className={'row tab ' + (sheet?.id === s.id ? 'current' : '')}>
+              <button title={s.name} onClick={() => open(s.id)}>
+                <Workflow />
+                <span className="clip">{s.name}</span>
+              </button>
+              <button onClick={() => close(s.id)} title="Закрыть вкладку">
+                <X />
+              </button>
+            </div>
+          ))}
+        <button title="Создать схему" onClick={() => create()}>
+          <Plus />
+        </button>
+      </div>
+      {menu && (
+        <>
+          <div className="shield" onClick={() => show(false)} />
+          <div className="menu">
+            <button
+              onClick={() => {
+                show(false);
+                create();
+              }}
+            >
+              <Plus />
+              Создать схему
+            </button>
+            {state.sheets.map((s) => (
+              <div key={s.id} className="row">
+                <button
+                  className="clip grow"
+                  onClick={() => {
+                    open(s.id);
+                    show(false);
+                  }}
+                >
+                  {s.name}
+                </button>
+                <button
+                  title="Переименовать"
+                  onClick={() => {
+                    const name = nameFor('Название схемы', s.name);
+                    if (name) change((d) => (d.sheets.find((v) => v.id === s.id).name = name));
+                    show(false);
+                  }}
+                >
+                  <Pencil />
+                </button>
+                <button
+                  title="Дублировать"
+                  onClick={() => {
+                    create(s);
+                    show(false);
+                  }}
+                >
+                  <Copy />
+                </button>
+                <button
+                  title="Удалить схему"
+                  onClick={() => {
+                    if (confirm('Удалить схему «' + s.name + '»?')) {
+                      close(s.id);
+                      change((d) => (d.sheets = d.sheets.filter((v) => v.id !== s.id)));
+                    }
+                    show(false);
+                  }}
+                >
+                  <Trash2 />
+                </button>
+              </div>
+            ))}
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+function useStored(key, initial) {
+  const [value, set] = useState(() => JSON.parse(localStorage.getItem(key) ?? 'null') ?? initial);
+  useEffect(() => {
+    localStorage.setItem(key, JSON.stringify(value));
+  }, [value, key]);
+  return [value, set];
+}
+function Editor({ project, user, back }) {
+  const pid = project.id;
+  const { state, files, keep, change, flush, load, status, peers, presence, tick } = useProject(
+    pid,
+    user,
+  );
+  const [active, setActive] = useStored(pid + 'active', null),
+    [closed, setClosed] = useStored(pid + 'closed', []),
+    [selected, select] = useStored(pid + 'selected', null);
+  const [view, setView] = useStored(pid + 'view', 'graph'),
+    [hidden, hide] = useState(false);
+  const [dialog, modal] = useState(null),
+    [jobs, setJobs] = useState([]),
+    [loading, progress] = useState(''),
+    [online, tested] = useState(false);
+  const [settings, setSettings] = useState(() => ({
+    url: config.url,
+    model: config.model,
+    no_thinking: true,
+    ...JSON.parse(localStorage.settings || '{}'),
+    key: sessionStorage.aiKey || localStorage.aiKey || '',
+  }));
+  const [waiting, wait] = useStored(pid + 'waiting', null);
+  const [provisional, preview] = useState(null);
+  useEffect(() => {
+    if (waiting?.dest && state && !files[waiting.dest]) {
+      api('docs/' + waiting.dest, undefined, pid)
+        .then(keep)
+        .catch((e) => {
+          if (e.status === 404) wait({ ...waiting, dest: null });
+          notify(e);
+        });
+    }
+  }, [waiting?.dest, !!state]);
+  const sourceInput = useRef(),
+    destInput = useRef(),
+    jsonInput = useRef();
+  const docs = (state?.docs || []).map((d) => files[d]).filter(Boolean);
+  const sheet =
+    state?.sheets.find((s) => s.id === active) || state?.sheets.find((s) => !closed.includes(s.id));
+  const template = files[sheet?.template];
+  const mapping = sheet?.mode === 'template' && view === 'map';
+  const history = jobs.filter((j) => j.sheet === sheet?.id);
+  const job = history.find(busy) || history[0];
+  const close = () => modal(null);
+  function open(key) {
+    setActive(key);
+    if (key) setClosed((prev) => prev.filter((k) => k !== key));
+  }
+  function create(previous) {
+    const name = previous
+      ? previous.name.slice(0, 115) + ' · копия'
+      : nameFor('Название схемы', 'Схема ' + (state.sheets.length + 1));
+    if (!name) return;
+    const s = previous ? { ...structuredClone(previous), id: id(), name } : fresh(name);
+    change((d) => {
+      if (!d.sheets.some((v) => v.id === s.id)) d.sheets.push(structuredClone(s));
+    });
+    open(s.id);
+    setView('graph');
+  }
+  function update(edit) {
+    const sid = sheet?.id;
+    if (!sid) return;
+    change((d) => {
+      const s = d.sheets.find((v) => v.id === sid);
+      if (!s) throw Error('Схема удалена другим участником');
+      edit(s);
+    });
+  }
+  async function refresh() {
+    setJobs(await api('jobs', undefined, pid));
+  }
+  useEffect(() => {
+    refresh();
+    const timer = setInterval(() => refresh().catch(() => {}), jobs.some(busy) ? 750 : 3500);
+    return () => clearInterval(timer);
+  }, [pid, tick, jobs.some(busy)]);
+  useEffect(() => {
+    presence({
+      sheet: sheet?.id,
+      view: mapping ? 'map' : 'graph',
+      mapPoint: null,
+      point: null,
+      selected: null,
+      editing: null,
+      wire: null,
+      drag: null,
+    });
+  }, [sheet?.id, mapping]);
+  function accept(file, available, target) {
+    const { sheet: next, waiting: pending, missing } = restore(file, available, target);
+    if (pending) {
+      wait(file);
+      return;
+    }
+    change((d) => {
+      if (!d.sheets.some((v) => v.id === next.id)) d.sheets.push(structuredClone(next));
+    });
+    open(next.id);
+    setView('graph');
+    wait(null);
+    notify(
+      'Восстановлено связей: ' +
+        next.edges.length +
+        (missing.length ? ' · Не найдены: ' + missing.join(', ') : ''),
+    );
+  }
+  useEffect(() => {
+    if (
+      waiting &&
+      state &&
+      docs.length >= waiting.count &&
+      ((!waiting.template && waiting.mode !== 'template' && waiting.version !== 1) ||
+        files[waiting.dest])
+    ) {
+      try {
+        accept(waiting, docs, files[waiting.dest]);
+      } catch (e) {
+        wait(null);
+        notify(e);
+      }
+    }
+  }, [waiting, state?.docs.length, files]);
+  function exportFile() {
+    if (!sheet) return;
+    const file = serialize(sheet, docs, template);
+    download(
+      new Blob([JSON.stringify(file, null, 2)], { type: 'application/json' }),
+      'схема_' + (template?.name.replace(/\.docx$/i, '') || sheet.name) + '.json',
+    );
+  }
+  function importFile(file) {
+    if (!file) return;
+    file
+      .text()
+      .then((raw) => {
+        const v = JSON.parse(raw);
+        delete v.dest;
+        if (template && (v.version === 1 || v.template || v.mode === 'template')) v.dest = template.id;
+        accept(v, docs, files[v.dest]);
+      })
+      .catch(() => notify('Некорректный JSON схемы'));
+  }
+  async function onFiles(list) {
+    if (loading) return;
+    try {
+      for (const file of list) {
+        progress('Разбор · ' + file.name);
+        try {
+          const doc = await upload(file, pid, (blocks) => {
+            preview(blocks.length ? { name: file.name, blocks } : null);
+            progress(file.name + ' · ' + blocks.length + ' блоков · проверка…');
+          });
+          keep(doc);
+          change((d) => {
+            if (!d.docs.includes(doc.id)) d.docs.push(doc.id);
+          });
+          select(doc.id);
+        } catch (e) {
+          notify(e);
+        }
+      }
+    } finally {
+      preview(null);
+      progress('');
+    }
+  }
+  async function onTarget(list) {
+    if (!list[0]) return;
+    const doc = await upload(list[0], pid);
+    keep(doc);
+    if (waiting) {
+      wait({ ...waiting, dest: doc.id });
+      return;
+    }
+    const lost = replaceTarget(structuredClone(sheet), template, doc);
+    update((s) => replaceTarget(s, files[s.template], doc));
+    if (lost) notify('Требуют повторного назначения: ' + lost);
+  }
+  async function removeDoc(doc) {
+    const impacted = state.sheets
+      .filter((s) => s.nodes.some((n) => n.doc === doc.id))
+      .map((s) => s.name);
+    if (
+      !confirm(
+        'Удалить «' +
+          doc.name +
+          '» и его связи? ' +
+          (impacted.length ? 'Затронуты схемы ' + impacted.join(', ') : ''),
+      )
+    )
+      return;
+    await flush();
+    await api('docs/' + doc.id, undefined, pid, 'DELETE');
+    await load();
+    if (selected === doc.id) select(null);
+  }
+  async function run() {
+    const ids = new Set(['output']);
+    for (let size = -1; size !== ids.size;) {
+      size = ids.size;
+      for (const e of sheet.edges) if (ids.has(e.target)) ids.add(e.source);
+    }
+    const parts = [
+      ...sheet.nodes.filter((n) => ids.has(n.id)),
+      ...sheet.edges.filter((e) => ids.has(e.target)),
+    ];
+    if (!parts.length) return notify('Подключите блок к Output');
+    if (parts.some((n) => n.rule === 'custom' && !n.instruction?.trim()))
+      return notify('Введите инструкцию преобразования');
+    const ai = parts.some((n) => n.rule && n.rule !== 'direct');
+    if (
+      ai &&
+      (!settings.url || !settings.model || (!settings.key && settings.url.includes('zukko.pro')))
+    )
+      return modal('ai');
+    if (
+      ai &&
+      !confirm('Передать текст подключенных блоков в ' + settings.model + ' через ' + settings.url + '?')
+    )
+      return;
+    const rev = await flush();
+    await api('run', { sheet: sheet.id, rev, ...(ai ? { ai: settings } : {}) }, pid);
+    await refresh();
+    modal('jobs');
+  }
+  useEffect(() => {
+    function keys(e) {
+      if (!(e.ctrlKey || e.metaKey)) return;
+      if (e.code === 'KeyS') {
+        e.preventDefault();
+        exportFile();
+      }
+      if (e.code === 'KeyK') {
+        e.preventDefault();
+        document.querySelector('.search input')?.focus();
+      }
+    }
+    window.addEventListener('keydown', keys);
+    return () => window.removeEventListener('keydown', keys);
+  });
+  if (!state)
+    return (
+      <div className="loader">
+        {status}
+        <button onClick={back}>К проектам</button>
+      </div>
+    );
+  const editEdge = (key) => modal({ edge: key });
+  const edge = sheet?.edges.find((e) => e.id === dialog?.edge);
+  const pick = () => destInput.current.click(),
+    pickDocs = () => sourceInput.current.click();
+  const shared = {
+    sheet,
+    docs,
+    template,
+    update,
+    modal,
+    editEdge,
+    pick,
+    pickDocs,
+    onFiles,
+    onTarget,
+    removeDoc,
+  };
+  const participants = peers.filter((p) => p.sheet === sheet?.id);
+  const hint =
+    loading ||
+    (!docs.length
+      ? 'Добавьте исходные DOCX'
+      : !sheet
+        ? 'Создайте или откройте схему'
+        : mapping
+          ? 'Соедините заголовки · Двойной щелчок по стрелке открывает правило'
+          : !sheet.nodes.length
+            ? 'Перетащите блок на холст или нажмите на его название'
+            : !incoming(sheet, 'output').length
+              ? 'Соедините выход блока с входом Output'
+              : 'Перетащите связь между нодами · Delete удаляет выделение');
+  return (
+    <div className="editor">
+      <header className="row">
+        <button
+          onClick={async () => {
+            await flush();
+            back();
+          }}
+          title="К проектам"
+        >
+          {brand}
+        </button>
+        <ChevronRight />
+        <strong className="clip projectname">{project.name}</strong>
+        <div className="grow" />
+        <div className="row people">
+          {participants.map((p) => (
+            <span
+              className="avatar"
+              key={p.client}
+              title={String(p.name)}
+              style={{ background: color(p) }}
+            >
+              {String(p.name)[0]}
+            </span>
+          ))}
+          <span className="avatar" title={user.name}>
+            {user.name[0]}
+          </span>
+        </div>
+        <button onClick={() => modal('ai')} title="Настройки ИИ">
+          <span className={'dot ' + (online ? 'on' : '')} />
+          ИИ · {online ? 'подключён' : settings.key ? 'настроен' : 'настроить'}
+        </button>
+        <button onClick={() => modal('jobs')} disabled={!sheet}>
+          <History />
+          Задания
+        </button>
+        <button className="primary" onClick={run} disabled={!sheet}>
+          <Play />
+          {sheet?.mode === 'template' ? 'Сформировать документ' : 'Начать обработку'}
+        </button>
+      </header>
+      <nav className="row">
+        <button title="Показать или скрыть документы" onClick={() => hide(!hidden)}>
+          <PanelLeft />
+        </button>
+        <div className="segment">
+          <button
+            disabled={!sheet}
+            className={!mapping ? 'active' : ''}
+            onClick={() => setView('graph')}
+          >
+            <Workflow />
+            Холст
+          </button>
+          <button
+            disabled={!sheet}
+            className={mapping ? 'active' : ''}
+            onClick={() => {
+              if (sheet.mode !== 'template') update((s) => (s.mode = 'template'));
+              setView('map');
+            }}
+          >
+            <GitCompareArrows />
+            Схема связей
+          </button>
+        </div>
+        <div className="grow" />
+        <button onClick={() => jsonInput.current.click()}>
+          <FileUp />
+          Загрузить схему
+        </button>
+        <button disabled={!sheet} onClick={exportFile}>
+          <Download />
+          Сохранить схему
+        </button>
+      </nav>
+      {waiting && (
+        <div className="waiting row">
+          Ожидание файлов · Осталось исходников {Math.max(0, waiting.count - docs.length)}{' '}
+          {waiting.sources?.slice(docs.length).join(', ')}
+          <button onClick={pickDocs}>Добавить</button>
+          {!waiting.dest &&
+            (waiting.version === 1 || waiting.template || waiting.mode === 'template') && (
+              <button onClick={pick}>Итоговый DOCX</button>
+            )}
+          <button onClick={() => wait(null)}>Отмена</button>
+        </div>
+      )}
+      <main className="row workspace">
+        {!hidden && !mapping && (
+          <Library
+            {...shared}
+            selected={selected ?? docs[0]?.id}
+            select={select}
+            loading={loading}
+            provisional={provisional}
+          />
+        )}
+        <section className="work">
+          <Tabs {...{ state, sheet, open, closed, setClosed, change, create }} />
+          {!sheet ? (
+            <div className="blank">
+              <Workflow />
+              <h2>{state.sheets.length ? 'Откройте схему' : 'Первая схема'}</h2>
+              <p>На холсте можно соединять блоки и задавать правила преобразования.</p>
+              {state.sheets.map((s) => (
+                <button key={s.id} onClick={() => open(s.id)}>
+                  {s.name}
+                </button>
+              ))}
+              <button className="primary" onClick={() => create()}>
+                <Plus />
+                Создать схему
+              </button>
+            </div>
+          ) : mapping ? (
+            <Mapping {...shared} peers={participants} presence={presence} />
+          ) : (
+            <Graph
+              {...shared}
+              project={pid}
+              peers={participants}
+              presence={presence}
+              job={job && (busy(job) || Number(job.rev) === state.rev) ? job : null}
+            />
+          )}
+        </section>
+      </main>
+      <footer className="row">
+        <span className="clip grow">{hint}</span>
+        {job && (
+          <button onClick={() => modal('jobs')}>
+            {busy(job)
+              ? job.step + ' · ' + job.done + '/' + job.total
+              : job.state === 'done'
+                ? 'Документ готов'
+                : 'Ошибка сборки'}
+          </button>
+        )}
+        <small>
+          <Check />
+          {status}
+        </small>
+      </footer>
+      {dialog === 'ai' && (
+        <Settings
+          settings={settings}
+          save={(v, ok) => {
+            tested(ok);
+            setSettings(v);
+          }}
+          close={close}
+        />
+      )}
+      {dialog === 'jobs' && <Jobs jobs={history} pid={pid} refresh={refresh} close={close} />}
+      {dialog?.preview && (
+        <Dialog title={heading(dialog.preview)} close={close}>
+          <p className="preview">{dialog.preview.text || 'Блок пуст'}</p>
+        </Dialog>
+      )}
+      {edge && (
+        <EdgeEditor
+          {...shared}
+          edge={edge}
+          close={close}
+          graph={() => {
+            close();
+            setView('graph');
+          }}
+        />
+      )}
+      <input
+        hidden
+        ref={sourceInput}
+        aria-label="Исходные файлы"
+        type="file"
+        accept=".docx"
+        multiple
+        onChange={(e) => {
+          onFiles([...e.target.files]);
+          e.target.value = '';
+        }}
+      />
+      <input
+        hidden
+        ref={destInput}
+        aria-label="Итоговый файл"
+        type="file"
+        accept=".docx"
+        onChange={(e) => {
+          onTarget([...e.target.files]);
+          e.target.value = '';
+        }}
+      />
+      <input
+        hidden
+        ref={jsonInput}
+        aria-label="Файл схемы"
+        type="file"
+        accept=".json"
+        onChange={(e) => {
+          if (e.target.files[0]) importFile(e.target.files[0]);
+          e.target.value = '';
+        }}
+      />
+    </div>
+  );
+}
+function localStorageTeam() {
+  return JSON.parse(localStorage.getItem('team') || 'null');
+}
+function App() {
+  const [user, set] = useState(),
+    [team, choose] = useStored('team', ''),
+    [pid, setPid] = useState(location.hash.startsWith('#project=') ? location.hash.slice(9) : '');
+  function open(id) {
+    location.hash = id ? 'project=' + id : '';
+    setPid(id);
+  }
+  async function reload() {
+    try {
+      const u = await api('home');
+      if (!u.teams.some((t) => t.id === team)) choose(u.teams[0].id);
+      set(u);
+      if (location.search.includes('demo=1')) {
+        history.replaceState(null, '', '/');
+        const id = await demo(u.teams[0].id);
+        await reload();
+        open(id);
+      }
+    } catch (e) {
+      if (e.status === 401) set(null);
+      else throw e;
+    }
+  }
+  useEffect(() => {
+    boot()
+      .then((v) => (v ? reload() : set(null)))
+      .catch((e) => {
+        notify(e);
+        set(null);
+      });
+    function changed() {
+      setPid(location.hash.startsWith('#project=') ? location.hash.slice(9) : '');
+      if (!location.hash || linkCode()) reload();
+    }
+    window.addEventListener('hashchange', changed);
+    return () => window.removeEventListener('hashchange', changed);
+  }, []);
+  const project = user?.projects.find((p) => p.id === pid);
+  return (
+    <>
+      <Notice />
+      {user === undefined ? (
+        <div className="loader">Подключение…</div>
+      ) : !user ? (
+        <Login done={reload} />
+      ) : project ? (
+        <Editor
+          key={pid}
+          project={project}
+          user={user}
+          back={() => {
+            open('');
+            reload();
+          }}
+        />
+      ) : (
+        <Home {...{ user, open, reload, team, choose }} />
+      )}
+    </>
+  );
+}
+window.addEventListener('unhandledrejection', (e) => {
+  notify(e.reason);
+  e.preventDefault();
+});
+createRoot(document.getElementById('root')).render(<App />);

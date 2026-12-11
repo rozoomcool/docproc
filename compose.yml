@@ -2,13 +2,18 @@ services:
   docflow:
     build: .
     ports:
-      - "127.0.0.1:8731:8731"
+      - "127.0.0.1:${PORT:-8731}:8731"
     volumes:
       - docflow:/data
     environment:
-      JOBS: "2"
-      KEEP_DAYS: "30"
-      AI_HOSTS: api.zukko.pro
+      JOBS: ${JOBS:-2}
+      KEEP_DAYS: ${KEEP_DAYS:-30}
+      AI_URL: ${AI_URL:-https://api.zukko.pro/v1}
+      AI_MODEL: ${AI_MODEL:-deepseek-v4.1-flash-1017}
+      AI_HOSTS: ${AI_HOSTS:-api.zukko.pro}
+      SUPABASE_URL: ${SUPABASE_URL:-}
+      SUPABASE_PUBLISHABLE_KEY: ${SUPABASE_PUBLISHABLE_KEY:-}
+      SUPABASE_SECRET_KEY: ${SUPABASE_SECRET_KEY:-}
     restart: unless-stopped
 volumes:
   docflow: {}

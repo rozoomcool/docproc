@@ -1,15 +1,23 @@
+import asyncio
+import json
+import os
+import re
+import sqlite3
+import time
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager, closing
 from pathlib import Path
-from concurrent.futures import ThreadPoolExecutor
-from threading import Thread, Event, RLock
+from threading import Event, RLock, Thread
 from uuid import uuid4
-import hashlib, json, os, re, sqlite3, time
-from fastapi import FastAPI, UploadFile, Header, HTTPException, Depends, Request
+
+from fastapi import Depends, FastAPI, Form, Header, HTTPException, Request, UploadFile
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
-from . import ai, build
+
+from . import ai, build, graph
 from .word import Source
+from .workspace import Workspace, cloud
 
 ROOT = Path(__file__).resolve().parents[1]
 DATA = Path(os.environ.get("DATA_DIR", Path.home() / ".docflow")).resolve()
@@ -27,6 +35,9 @@ def sql(statement, *args):
         rows = [dict(r) for r in db.execute(statement, args)]
         db.commit()
         return rows
+
+
+workspace = Workspace(sql, lock)
 
 
 def path(i):
@@ -48,6 +59,7 @@ def expire():
 
 
 def delete(i):
+    workspace.forget(i)
     sql("delete from files where id=?", i)
     if not active.get(i):
         path(i).unlink(missing_ok=True)
@@ -64,6 +76,19 @@ async def lifespan(app):
         "update jobs set state='error',step='Перезапуск приложения прервал задание',ended=? where state in ('queued','running')",
         time.time(),
     )
+    if cloud() and not os.getenv("SUPABASE_PUBLISHABLE_KEY"):
+        raise RuntimeError(
+            "Укажите SUPABASE_PUBLISHABLE_KEY для выбранного SUPABASE_URL"
+        )
+    if os.getenv("SUPABASE_PUBLISHABLE_KEY", "").startswith("sb_secret_"):
+        raise RuntimeError(
+            "Секретный ключ нельзя использовать как публичный ключ Supabase"
+        )
+    workspace.loop = asyncio.get_running_loop()
+    workspace.init()
+    for col in ("sheet", "node", "rev", "nodes"):
+        if col not in [r["name"] for r in sql("pragma table_info(jobs)")]:
+            sql(f"alter table jobs add column {col} text")
     expire()
     stop = Event()
 
@@ -87,7 +112,18 @@ async def secure(request: Request, call_next):
             return JSONResponse({"detail": "Другой источник запроса"}, 403)
     r = await call_next(request)
     r.headers["Cache-Control"] = "no-store"
+    remote = (
+        (
+            " "
+            + cloud()
+            + " "
+            + cloud().replace("https://", "wss://").replace("http://", "ws://")
+        )
+        if cloud()
+        else ""
+    )
     r.headers["Content-Security-Policy"] = (
+        "connect-src 'self'" + remote + "; "
         "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; object-src 'none'"
     )
     r.headers["X-Content-Type-Options"] = "nosniff"
@@ -106,10 +142,8 @@ def bad(request, e):
     return JSONResponse({"detail": str(e)[:400]}, 400)
 
 
-def owner(x_workspace: str = Header()):
-    if not re.fullmatch("[0-9a-f]{64}", x_workspace):
-        raise HTTPException(403, "Неверная сессия")
-    return hashlib.sha256(x_workspace.encode()).hexdigest()
+app.include_router(workspace.router)
+owner = workspace.owner
 
 
 @app.get("/api/config")
@@ -119,11 +153,13 @@ def config():
         url=ai.DEFAULT_URL,
         days=DAYS,
         server=os.getenv("SERVER") == "1",
+        supabase=cloud(),
+        publishable=os.getenv("SUPABASE_PUBLISHABLE_KEY", "") if cloud() else "",
     )
 
 
 @app.post("/api/docs")
-def upload(file: UploadFile, user=Depends(owner)):
+def upload(file: UploadFile, local_index: str = Form(""), user=Depends(owner)):
     name = (file.filename or "").replace("\\", "/").split("/")[-1]
     if not name.lower().endswith(".docx"):
         raise ValueError("Загрузите файл в формате DOCX")
@@ -142,7 +178,18 @@ def upload(file: UploadFile, user=Depends(owner)):
             time.time(),
             len(blocks),
         )
-        return dict(id=uid, name=name, blocks=blocks)
+        sql(
+            "insert into metadata values(?,?)",
+            uid,
+            json.dumps(blocks, ensure_ascii=False),
+        )
+        different = False
+        if local_index:
+            try:
+                different = json.loads(local_index) != [b["title"] for b in blocks]
+            except ValueError:
+                different = True
+        return dict(id=uid, name=name, blocks=blocks, corrected=different)
     except Exception:
         path(uid).unlink(missing_ok=True)
         raise ValueError(
@@ -177,9 +224,30 @@ def models(cfg: ai.Settings, user=Depends(owner)):
     return ai.call(cfg)
 
 
-def task(uid, req, refs):
-    def progress(done, total, step):
-        sql("update jobs set done=?,total=?,step=? where id=?", done, total, step, uid)
+def task(uid, req, refs, project=None):
+    nodes = getattr(req, "statuses", {})
+    previous = None
+    last_sent = 0.0
+
+    def progress(done, total, step, node=None):
+        nonlocal previous, last_sent
+        if previous:
+            nodes[previous] = "done"
+        if node:
+            nodes[node] = "running"
+        previous = node
+        sql(
+            "update jobs set done=?,total=?,step=?,node=?,nodes=? where id=?",
+            done,
+            total,
+            step,
+            node,
+            json.dumps(nodes),
+            uid,
+        )
+        if project and time.monotonic() - last_sent > 0.4:
+            workspace.notify(project, {"jobs": True})
+            last_sent = time.monotonic()
 
     try:
         sql(
@@ -187,11 +255,16 @@ def task(uid, req, refs):
             time.time(),
             uid,
         )
-        warnings = build.run(req, path, path(uid), progress)
+        warnings = (
+            req.run(path, path(uid), progress)
+            if isinstance(req, graph.Plan)
+            else build.run(req, path, path(uid), progress)
+        )
         sql(
-            "update jobs set ended=?,state='done',step='Документ готов',warnings=? where id=?",
+            "update jobs set ended=?,state='done',step='Документ готов',warnings=?,nodes=? where id=?",
             time.time(),
             json.dumps(warnings),
+            json.dumps({k: "done" for k in nodes}),
             uid,
         )
     except Exception as e:
@@ -204,13 +277,18 @@ def task(uid, req, refs):
         key = req.ai.key.get_secret_value()
         if key:
             msg = msg.replace(key, "***")
+        if previous:
+            nodes[previous] = "error"
         sql(
-            "update jobs set ended=?,state='error',step=? where id=?",
+            "update jobs set ended=?,state='error',step=?,nodes=? where id=?",
             time.time(),
             msg[:500],
+            json.dumps(nodes),
             uid,
         )
     finally:
+        if project:
+            workspace.notify(project, {"jobs": True})
         with lock:
             for i in refs:
                 active[i] -= 1
@@ -218,6 +296,51 @@ def task(uid, req, refs):
                     del active[i]
                     if not sql("select id from files where id=?", i):
                         path(i).unlink(missing_ok=True)
+
+
+@app.post("/api/run")
+def run(
+    body: graph.Start, x_project: str = Header(), user=Depends(workspace.principal)
+):
+    with lock:
+        state = workspace.read(x_project, user)
+        if state.rev != body.rev:
+            raise HTTPException(
+                409, "Команда изменила схему. Проверьте ее и запустите еще раз."
+            )
+        project_owner = "p:" + x_project
+        files = {
+            r["id"]: r
+            for r in sql(
+                "select id,name,blocks from files where owner=?", project_owner
+            )
+        }
+        state.check(files)
+        plan = graph.Plan(state, body)
+        sheet = next(s for s in state.sheets if s.id == body.sheet)
+        base = (
+            files[plan.template]["name"][:-5]
+            if plan.template
+            else re.sub(r'[\\/:*?"<>|\x00-\x1f]', "_", sheet.name)
+        )
+        uid = uuid4().hex
+        sql(
+            """insert into jobs(id,owner,name,created,state,step,done,total,links,warnings,sheet,rev,nodes)
+             values(?,?,?,?,'queued','В очереди',0,0,?,'[]',?,?,?)""",
+            uid,
+            project_owner,
+            base + "_итог.docx",
+            time.time(),
+            len(plan.routes),
+            body.sheet,
+            str(body.rev),
+            json.dumps(plan.statuses),
+        )
+        for i in plan.refs:
+            active[i] = active.get(i, 0) + 1
+        pool.submit(task, uid, plan, plan.refs, x_project)
+        workspace.notify(x_project, {"jobs": True})
+        return {"id": uid}
 
 
 @app.post("/api/jobs")
@@ -252,7 +375,7 @@ def submit(req: ai.Request, user=Depends(owner)):
         uid = uuid4().hex
         name = docs[req.template]["name"][:-5] + "_итог.docx"
         sql(
-            "insert into jobs values(?,?,?,?,null,null,'queued','В очереди',0,0,?,'[]')",
+            "insert into jobs(id,owner,name,created,started,ended,state,step,done,total,links,warnings) values(?,?,?,?,null,null,'queued','В очереди',0,0,?,'[]')",
             uid,
             user,
             name,
@@ -274,6 +397,11 @@ def jobs(user=Depends(owner)):
     for r in rows:
         del r["owner"]
         r["warnings"] = json.loads(r["warnings"])
+        r["nodes"] = json.loads(r["nodes"] or "{}")
+        if r["state"] == "error":
+            r["nodes"] = {
+                k: ("error" if v == "running" else v) for k, v in r["nodes"].items()
+            }
         r["seconds"] = int((r["ended"] or time.time()) - (r["started"] or r["created"]))
     return rows
 

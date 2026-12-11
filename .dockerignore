@@ -8,3 +8,7 @@ dist
 .pytest_cache
 .ruff_cache
 tests
+node_modules
+build
+test-results
+playwright-report

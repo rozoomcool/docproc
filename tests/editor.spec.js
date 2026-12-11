@@ -1,0 +1,209 @@
+import { test, expect } from '@playwright/test';
+const visit = async (page, name) => {
+  await page.goto('/');
+  await page.getByText('Создать аккаунт', { exact: true }).click();
+  await page.getByLabel('Имя', { exact: true }).fill(name);
+  await page.getByLabel('Почта').fill(name + Date.now() + '@example.test');
+  await page.getByLabel('Пароль').fill('Browser-test!299');
+  await page.getByRole('button', { name: 'Зарегистрироваться' }).click();
+  await expect(page.getByText('Personal Team').first()).toBeVisible();
+};
+test('a shared graph, restored tabs, template and generated DOCX', async ({ browser, page }) => {
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  page.on('console', (m) => {
+    if (m.type() === 'error') errors.push(m.text());
+  });
+  const peer = await browser.newPage();
+  peer.on('pageerror', (e) => errors.push(e.message));
+  await visit(page, 'Alice');
+  await visit(peer, 'Bob');
+  page.on('dialog', (d) => d.accept(d.message().includes('команд') ? 'Отдел' : 'Пример'));
+  await page.screenshot({ path: 'test-results/home.png' });
+  await page.getByText('Создать команду', { exact: true }).click();
+  await page.getByText('Пригласить', { exact: true }).click();
+  const link = await page.getByLabel('Ссылка-приглашение').inputValue();
+  await page.keyboard.press('Escape');
+  await peer.goto(link);
+  await peer.getByText('Принять приглашение', { exact: true }).click();
+  await page.getByText('Открыть пример', { exact: true }).click();
+  await expect(page.locator('.react-flow__node')).toHaveCount(4);
+  await expect(page.locator('.react-flow__edge')).toHaveCount(3);
+  await expect(page.locator('.card.output')).toBeInViewport({ ratio: 1 });
+  await page.screenshot({ path: 'test-results/editor.png' });
+  await peer.reload();
+  await peer.getByText('Демонстрация', { exact: true }).first().click();
+  await expect(peer.locator('.react-flow__node')).toHaveCount(4);
+  await page.mouse.move(840, 450);
+  await expect(peer.locator('.peer-cursor')).toHaveCount(1);
+  await page.getByText('Преобразование', { exact: true }).first().click();
+  await expect(peer.locator('.react-flow__node')).toHaveCount(5);
+  await page.getByText('Начать обработку', { exact: true }).click();
+  await expect(page.getByText('Скачать', { exact: true }).first()).toBeVisible();
+  await page.keyboard.press('Escape');
+  await page.reload();
+  await expect(page.locator('.react-flow__node')).toHaveCount(5);
+  await page.getByText('Схема связей', { exact: true }).click();
+  await expect(page.locator('.wires g')).toHaveCount(3);
+  await page.screenshot({ path: 'test-results/map.png' });
+  await page.getByText('Сформировать документ', { exact: true }).click();
+  await expect(page.getByText('Скачать', { exact: true })).toHaveCount(2);
+  expect(errors).toEqual([]);
+});
+test('from empty project to drag, connect, edit, export and restore', async ({ page }) => {
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  page.on('console', (m) => {
+    if (m.type() === 'error') errors.push(m.text());
+  });
+  await visit(page, 'Test');
+  page.on('dialog', (d) => d.accept('Моя схема'));
+  await page.getByText('Новый проект', { exact: true }).click();
+  await page
+    .getByLabel('Исходные файлы')
+    .setInputFiles(['static/samples/Регламент.docx', 'static/samples/Техническое задание.docx']);
+  await expect(page.locator('.fileRow')).toHaveCount(2);
+  await page.getByRole('button', { name: 'Создать схему' }).last().click();
+  const pane = page.locator('.react-flow__pane');
+  await expect(pane).toBeVisible();
+  await page
+    .locator('.blockRow')
+    .nth(1)
+    .dragTo(pane, { targetPosition: { x: 200, y: 220 } });
+  const source = page.locator('.docnode .react-flow__handle-right');
+  await expect(source).toBeVisible();
+  const dest = page.locator('.output .react-flow__handle-left');
+  const drag = async (a, b) => {
+    const r = await a.boundingBox(),
+      s = await b.boundingBox();
+    await page.mouse.move(r.x + r.width / 2, r.y + r.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(s.x + s.width / 2, s.y + s.height / 2, { steps: 20 });
+    await page.mouse.up();
+  };
+  await expect(dest).toBeInViewport();
+  await page.screenshot({ path: 'test-results/drag.png' });
+  await drag(source, dest);
+  await expect(page.locator('.output .inrow')).toHaveCount(1);
+  await page.locator('.docnode input').first().uncheck();
+  await page.getByText('Схема связей', { exact: true }).click();
+  await page.getByLabel('Итоговый файл').setInputFiles('static/samples/Руководство.docx');
+  await page.locator('.mapping .maprow').first().click();
+  await page.locator('[data-target="0"]').click();
+  await expect(page.locator('.wires g')).toHaveCount(1);
+  await page.locator('.wires g text').first().dblclick();
+  await expect(page.getByRole('dialog')).toBeVisible();
+  await page.getByRole('dialog').getByLabel('Правило').selectOption('custom');
+  await page.getByPlaceholder('Инструкция преобразования').fill('Смени время');
+  await page.getByText('Сохранить', { exact: true }).click();
+  await page.locator('.mapping .maprow.warn').click();
+  await page.getByRole('dialog').locator('select').last().selectOption('1');
+  await page.getByText('Сохранить', { exact: true }).click();
+  await expect(page.locator('.wires g')).toHaveCount(2);
+  const download = page.waitForEvent('download');
+  await page.getByText('Сохранить схему', { exact: true }).click();
+  const json = await (await download).path();
+  await page.getByLabel('Файл схемы').setInputFiles(json);
+  await expect(page.locator('.tab')).toHaveCount(2);
+  await expect(page.locator('.output .inrow')).toHaveCount(2);
+  await page.getByText('Схема связей', { exact: true }).click();
+  await expect(page.locator('.wires')).toContainText('Преобразовать');
+  await page.locator('.wires g text').first().click();
+  await page.keyboard.press('Delete');
+  await expect(page.locator('.wires g')).toHaveCount(1);
+  expect(errors).toEqual([]);
+});
+test('concurrent text, movement, Output order, offline edits and reconnect', async ({
+  page,
+  browser,
+}) => {
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  const peer = await browser.newPage({ viewport: { width: 1480, height: 920 } });
+  await visit(page, 'Writer');
+  await visit(peer, 'Editor');
+  page.on('dialog', (d) => d.accept('Команда'));
+  await page.getByText('Создать команду', { exact: true }).click();
+  await page.getByText('Пригласить', { exact: true }).click();
+  const link = await page.getByLabel('Ссылка-приглашение').inputValue();
+  await page.keyboard.press('Escape');
+  await peer.goto(link);
+  await peer.getByText('Принять приглашение', { exact: true }).click();
+  await page.getByText('Открыть пример', { exact: true }).click();
+  await expect(page.locator('.react-flow__node')).toHaveCount(4);
+  await peer.reload();
+  await peer.getByText('Демонстрация', { exact: true }).first().click();
+  await expect(peer.locator('.card.output')).toBeInViewport({ ratio: 1 });
+  await page.getByText('Преобразование', { exact: true }).first().click();
+  const textarea = (p) => p.locator('.transform textarea');
+  await expect(textarea(peer)).toBeVisible();
+  await Promise.all([textarea(peer).fill('Добавь '), textarea(page).fill('ссылки')]);
+  for (const p of [page, peer]) {
+    await expect(textarea(p)).toHaveValue(/Добавь /);
+    await expect(textarea(p)).toHaveValue(/ссылки/);
+  }
+  const rows = (p) => p.locator('.output .inrow');
+  await Promise.all([
+    page.locator('.blockRow').nth(2).getByTitle('На холст').click(),
+    peer.locator('.blockRow').nth(3).getByTitle('На холст').click(),
+  ]);
+  await expect(page.locator('.docnode')).toHaveCount(5);
+  await expect(peer.locator('.docnode')).toHaveCount(5);
+  for (const p of [page, peer]) await p.getByText('Выровнять', { exact: true }).click();
+  await expect(page.locator('.docnode').last()).toBeInViewport();
+  await expect(peer.locator('.docnode').last()).toBeInViewport();
+  await Promise.all([
+    page.locator('.docnode').filter({ hasText: 'Режимы работы' }).getByText('В Output').click(),
+    peer.locator('.docnode').filter({ hasText: 'Надёжность' }).getByText('В Output').click(),
+  ]);
+  await expect(rows(peer)).toHaveCount(5);
+  await expect(rows(page)).toHaveCount(5);
+  expect(await rows(peer).allTextContents()).toEqual(await rows(page).allTextContents());
+  await peer.context().setOffline(true);
+  await textarea(peer).fill('Новое правило');
+  await expect(peer.locator('footer')).toContainText('Не сохранено');
+  await page.locator('.docnode input').first().uncheck();
+  await peer.context().setOffline(false);
+  await expect(textarea(page)).toHaveValue('Новое правило', { timeout: 10000 });
+  await expect(peer.locator('.docnode input').first()).not.toBeChecked();
+  await page.screenshot({ path: 'test-results/shared.png' });
+});
+test('a teammate sees a node moving, an unfinished wire, and its cancellation', async ({
+  page,
+  browser,
+}) => {
+  const other = await browser.newPage();
+  await visit(page, 'First');
+  await visit(other, 'Second');
+  page.on('dialog', (d) => d.accept('Team'));
+  await page.getByText('Создать команду', { exact: true }).click();
+  await page.getByText('Пригласить', { exact: true }).click();
+  const link = await page.getByLabel('Ссылка-приглашение').inputValue();
+  await page.keyboard.press('Escape');
+  await other.goto(link);
+  await other.getByText('Принять приглашение', { exact: true }).click();
+  await page.getByText('Открыть пример', { exact: true }).click();
+  await expect(page.locator('.react-flow__node')).toHaveCount(4);
+  await other.reload();
+  await other.getByText('Демонстрация', { exact: true }).first().click();
+  const card = (p) => p.locator('.docnode').first();
+  await expect(other.locator('.output')).toBeInViewport({ ratio: 1 });
+  const before = await card(other).boundingBox(),
+    a = await card(page).boundingBox();
+  await page.mouse.move(a.x + 72, a.y + 28);
+  await page.mouse.down();
+  await page.mouse.move(a.x + 166, a.y + 45, { steps: 10 });
+  await expect.poll(async () => (await card(other).boundingBox()).x).toBeGreaterThan(before.x + 20);
+  await page.mouse.up();
+  await expect(page.locator('footer')).toContainText('Сохранено');
+  const dot = await card(page).locator('.react-flow__handle-right').boundingBox();
+  await page.mouse.move(dot.x + dot.width / 2, dot.y + dot.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(dot.x + 55, dot.y + 20, { steps: 6 });
+  await expect(other.locator('.remoteWire')).toHaveCount(1);
+  await page.mouse.up();
+  await expect(other.locator('.remoteWire')).toHaveCount(0);
+  await page.getByText('Схема связей', { exact: true }).click();
+  await other.getByText('Схема связей', { exact: true }).click();
+  await page.mouse.move(365, 270);
+  await expect(other.locator('.peer-cursor')).toHaveCount(1);
+});

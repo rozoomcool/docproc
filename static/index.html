@@ -1,52 +1,12 @@
 <!doctype html>
 <html lang="ru">
-  <head>
-    <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Связка — конструктор документов</title>
-    <link rel="stylesheet" href="/style.css" />
-    <link rel="icon" href="/logo.svg" />
-    <script defer src="/vendor/lucide.min.js"></script>
-    <script type="module" src="/main.js"></script>
-  </head>
-  <body>
-    <header>
-      <div class="brand"><img width="34" height="34" alt="" src="logo.svg" />Связка</div>
-      <button id="project" title="Проекты"></button>
-      <div class="spacer"></div>
-      <button id="ai" class="soft"></button>
-      <button id="history"><i data-lucide="history"></i>Задания</button>
-      <button class="primary" id="build"><i data-lucide="file-output"></i>Сформировать документ</button>
-    </header>
-    <nav>
-      <div class="segment">
-        <button id="canvas"><i data-lucide="workflow"></i>Песочница</button
-        ><button id="map"><i data-lucide="git-compare-arrows"></i>Схема связей</button>
-      </div>
-      <button id="undo" title="Отменить действие · Ctrl+Z" aria-label="Отменить">
-        <i data-lucide="undo-2"></i>
-      </button>
-      <div class="spacer"></div>
-      <button id="demo"><i data-lucide="play"></i>Открыть пример</button>
-      <button id="import"><i data-lucide="folder-open"></i>Загрузить схему</button>
-      <button id="export"><i data-lucide="download"></i>Сохранить схему</button>
-    </nav>
-    <div id="notice" hidden></div>
-    <main id="workspace"></main>
-    <footer>
-      <span id="hint"></span>
-      <div class="spacer"></div>
-      <button id="status"></button>
-    </footer>
-    <input type="file" id="sources" accept=".docx" multiple hidden />
-    <input type="file" id="destination" accept=".docx" hidden />
-    <input type="file" id="scheme" accept=".json" hidden />
-    <dialog id="modal">
-      <div class="dialogtop">
-        <strong id="heading"></strong><button id="close" aria-label="Закрыть"><i data-lucide="x"></i></button>
-      </div>
-      <div id="inside"></div>
-    </dialog>
-    <div id="toast" role="status" hidden></div>
-  </body>
+ <head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Связка — редактор документов</title>
+  <link rel="icon" href="/logo.svg" />
+  <link rel="stylesheet" href="/editor.css" />
+  <script type="module" src="/editor.js"></script>
+ </head>
+ <body><div id="root"></div></body>
 </html>

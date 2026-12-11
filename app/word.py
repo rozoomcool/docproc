@@ -140,7 +140,11 @@ class Source:
             seen.add(sid)
             s = self.styles[sid]
             title = value(s, "name")
-            name = name or title
+            name = (
+                title
+                if re.match(r"^(toc|оглавление)\s*\d", title, re.I)
+                else name or title
+            )
             m = re.fullmatch(r"(?:heading|заголовок)\s*([1-9])", title, re.I)
             depth = value(s, "pPr/outlineLvl")
             if not level:
@@ -206,7 +210,11 @@ class Source:
                 if block and not pending and not first.startswith(tuple(SIGN)):
                     parts = block.parts
                     caption = (
-                        parts.pop()[1] if parts and parts[-1][0] == "caption" else None
+                        parts.pop()[1]
+                        if parts
+                        and parts[-1][0] == "caption"
+                        and parts[-1][1] is e.getprevious()
+                        else None
                     )
                     parts.append(
                         ("table", [caption, e] if caption is not None else [e])

@@ -10,3 +10,6 @@ __pycache__/
 .DS_Store
 *.log
 node_modules/
+.ruff_cache/
+test-results/
+playwright-report/

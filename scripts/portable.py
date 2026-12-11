@@ -1,13 +1,13 @@
 """Build the portable Windows x64 release from macOS, Windows or Linux."""
 
 import argparse
-from hashlib import sha256
-from pathlib import Path
 import subprocess
 import sys
 import tempfile
+from hashlib import sha256
+from pathlib import Path
 from urllib.request import urlretrieve
-from zipfile import ZipFile, ZIP_DEFLATED
+from zipfile import ZIP_DEFLATED, ZipFile
 
 ROOT = Path(__file__).resolve().parents[1]
 URL = "https://www.python.org/ftp/python/3.13.17/python-3.13.17-embed-amd64.zip"
@@ -27,13 +27,20 @@ def build(folder):
     (runtime / "python313._pth").write_text(
         "python313.zip\n.\n..\npackages\nimport site\n", encoding="ascii"
     )
-    if not (runtime / "packages" / "fastapi").exists():
+    marker = folder / "requirements.sha256"
+    version = sha256((ROOT / "requirements.txt").read_bytes()).hexdigest()
+    if (
+        not marker.exists()
+        or marker.read_text() != version
+        or not (runtime / "packages" / "websockets").exists()
+    ):
         subprocess.run(
             [
                 sys.executable,
                 "-m",
                 "pip",
                 "install",
+                "--upgrade",
                 "--only-binary=:all:",
                 "--platform",
                 "win_amd64",
@@ -52,6 +59,7 @@ def build(folder):
             ],
             check=True,
         )
+        marker.write_text(version)
     dst = ROOT / "dist" / "DocFlow-Windows-x64.zip"
     dst.parent.mkdir(exist_ok=True)
     with ZipFile(dst, "w", compression=ZIP_DEFLATED) as z:
@@ -63,7 +71,14 @@ def build(folder):
                     z.write(
                         file, "DocFlow/" + file.relative_to(directory.parent).as_posix()
                     )
-        for name in ("run.py", "Start.cmd", "README.md", "requirements.txt"):
+        for name in (
+            "run.py",
+            "Start.cmd",
+            "README.md",
+            "REPORT.md",
+            "supabase/setup.sql",
+            "requirements.txt",
+        ):
             z.write(ROOT / name, "DocFlow/" + name)
     with ZipFile(dst) as z:
         assert z.testzip() is None
@@ -75,6 +90,11 @@ def build(folder):
             "runtime/packages/pydantic_core/_pydantic_core.cp313-win_amd64.pyd",
             "app/main.py",
             "static/index.html",
+            "static/editor.js",
+            "static/editor.css",
+            "runtime/packages/websockets/__init__.py",
+            "app/graph.py",
+            "app/workspace.py",
         ]:
             assert "DocFlow/" + item in z.namelist()
     print(dst)

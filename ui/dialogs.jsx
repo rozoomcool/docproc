@@ -1,0 +1,341 @@
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  X,
+  Trash2,
+  ArrowDownToLine,
+  Clock3,
+  CheckCircle2,
+  LoaderCircle,
+  AlertTriangle,
+  Table2,
+  Image,
+} from 'lucide-react';
+import { api, download, notify } from './live';
+import { rules, heading, block, node, sources, editText, mergeText } from './model';
+
+export function Dialog({ title, close, children }) {
+  const ref = useRef();
+  useEffect(() => {
+    ref.current.showModal();
+  }, []);
+  return (
+    <dialog
+      ref={ref}
+      onCancel={close}
+      onClick={(e) => {
+        if (e.target === ref.current) close();
+      }}
+    >
+      <div className="dialogBody">
+        <div className="row">
+          <h2 className="grow">{title}</h2>
+          <button aria-label="Закрыть" onClick={close}>
+            <X />
+          </button>
+        </div>
+        {children}
+      </div>
+    </dialog>
+  );
+}
+export function Flags({ value, meta, patch }) {
+  return (
+    <div className="flags nodrag nopan">
+      {['tables', 'figures'].map((key, i) => (
+        <label key={key} title={i ? 'Перенос рисунков' : 'Перенос таблиц'}>
+          <input
+            type="checkbox"
+            checked={value[key] !== false}
+            onChange={(e) => patch({ [key]: e.target.checked })}
+          />
+          {i ? <Image /> : <Table2 />}
+          {i ? 'Рисунки' : 'Таблицы'} {meta?.[key] ?? ''}
+        </label>
+      ))}
+    </div>
+  );
+}
+export function Rule({ value, patch, focus = () => {} }) {
+  return (
+    <>
+      <select
+        className="nodrag"
+        aria-label="Правило"
+        value={value.rule || 'direct'}
+        onChange={(e) => patch({ rule: e.target.value })}
+      >
+        {Object.entries(rules).map(([v, n]) => (
+          <option key={v} value={v}>
+            {n}
+          </option>
+        ))}
+      </select>
+      {value.rule === 'custom' && (
+        <textarea
+          placeholder="Инструкция преобразования"
+          maxLength={4000}
+          className="nodrag nopan nowheel"
+          value={value.instruction || ''}
+          onFocus={() => focus(true)}
+          onBlur={() => focus(false)}
+          onChange={(e) => patch(editText(value, e.target.value))}
+        />
+      )}
+    </>
+  );
+}
+export function EdgeEditor({ sheet, docs, template, edge, update, close, graph }) {
+  const from = node(sheet, edge.source);
+  const [edits, setEdits] = useState({});
+  const shared = from.kind === 'transform' && edge.rule === 'direct';
+  const rule = shared ? from : edge;
+  const draft = {
+    ...edge,
+    rule: rule.rule,
+    instruction: rule.instruction,
+    ytext: rule.ytext,
+    tables: edge.tables ?? from.tables ?? true,
+    figures: edge.figures ?? from.figures ?? true,
+    ...edits,
+  };
+
+  const blocks = sources(sheet, from.id)
+    .map((n) => block(n, docs))
+    .filter(Boolean);
+  const counts = blocks.reduce(
+    (a, b) => ({ tables: a.tables + b.tables, figures: a.figures + b.figures }),
+    { tables: 0, figures: 0 },
+  );
+  const patch = (p) => setEdits((d) => ({ ...d, ...p }));
+  return (
+    <Dialog title="Правило связи" close={close}>
+      <p>
+        {blocks.map(heading).join(' + ')} →{' '}
+        {edge.target !== 'output'
+          ? 'Преобразование'
+          : sheet.mode === 'template'
+            ? heading(template?.blocks[edge.section]) || 'Выберите раздел'
+            : 'Output'}
+      </p>
+      {from.kind === 'transform' && (
+        <>
+          <p>
+            {shared
+              ? 'Правило меняется в ноде преобразования для всех ее выходов.'
+              : 'Дополнительный этап после «' + rules[from.rule] + '».'}
+          </p>
+          <button className="outline" onClick={graph}>
+            Открыть цепочку на холсте
+          </button>
+        </>
+      )}
+      <Rule value={draft} patch={patch} />
+      <Flags value={draft} meta={counts} patch={patch} />
+      {sheet.mode === 'template' && edge.target === 'output' && (
+        <select
+          value={draft.section ?? ''}
+          onChange={(e) => patch({ section: e.target.value === '' ? null : Number(e.target.value) })}
+        >
+          <option value="">Назначить раздел</option>
+          {template?.blocks.map((b, i) => (
+            <option key={i} value={i}>
+              {heading(b)}
+            </option>
+          ))}
+        </select>
+      )}
+      <div className="row">
+        <button
+          className="danger"
+          onClick={() => {
+            update((s) => (s.edges = s.edges.filter((e) => e.id !== edge.id)));
+            close();
+          }}
+        >
+          Удалить связь
+        </button>
+        <div className="grow" />
+        <button onClick={close}>Отмена</button>
+        <button
+          className="primary"
+          onClick={() => {
+            if (draft.rule === 'custom' && !draft.instruction?.trim())
+              return notify('Введите правило преобразования');
+            update((s) => {
+              const t = s.edges.find((e) => e.id === edge.id);
+              if (!t) throw Error('Связь уже удалена');
+              const r = shared ? node(s, t.source) : t;
+              const { rule, instruction, ytext, ...overrides } = edits;
+              if (rule) r.rule = rule;
+              if (ytext) Object.assign(r, mergeText(r, { instruction, ytext }));
+              Object.assign(t, overrides);
+            });
+            close();
+          }}
+        >
+          Сохранить
+        </button>
+      </div>
+    </Dialog>
+  );
+}
+export function Settings({ settings, save, close }) {
+  const [cfg, set] = useState(settings),
+    [remember, keep] = useState(!!localStorage.aiKey),
+    [models, setModels] = useState([]),
+    [status, info] = useState(''),
+    [ok, check] = useState(false);
+  function patch(v) {
+    set({ ...cfg, ...v });
+    check(false);
+    info('');
+  }
+  async function test(list) {
+    info('Подключение…');
+    try {
+      const result = await api(list ? 'models' : 'test', cfg);
+      if (list) {
+        setModels(result);
+        info('Доступно моделей · ' + result.length);
+      } else {
+        info(result.answer);
+        check(true);
+      }
+    } catch (e) {
+      info(e.message);
+      check(false);
+    }
+  }
+  return (
+    <Dialog title="Настройки ИИ" close={close}>
+      <p>
+        OpenAI Chat Completions. На выбранный адрес отправляются текстовые фрагменты и ключ. Прямой
+        перенос работает без ИИ.
+      </p>
+      <label>
+        Адрес API
+        <input value={cfg.url} onChange={(e) => patch({ url: e.target.value, key: '' })} />
+      </label>
+      <label>
+        Модель
+        <div className="row">
+          <input list="models" value={cfg.model} onChange={(e) => patch({ model: e.target.value })} />
+          <button className="outline" onClick={() => test(true)}>
+            Список
+          </button>
+        </div>
+      </label>
+      <datalist id="models">
+        {models.map((m) => (
+          <option key={m}>{m}</option>
+        ))}
+      </datalist>
+      <label>
+        Ключ API
+        <input
+          type="password"
+          autoComplete="off"
+          value={cfg.key}
+          onChange={(e) => patch({ key: e.target.value })}
+        />
+      </label>
+      <label>
+        <input type="checkbox" checked={remember} onChange={(e) => keep(e.target.checked)} /> Запомнить
+        ключ в этом браузере
+      </label>
+      <label>
+        <input
+          type="checkbox"
+          checked={cfg.no_thinking}
+          onChange={(e) => patch({ no_thinking: e.target.checked })}
+        />{' '}
+        Отключить рассуждения, если модель поддерживает
+      </label>
+      {status && <p>{status}</p>}
+      <div className="row end">
+        <button className="outline" onClick={() => test(false)}>
+          Проверить подключение
+        </button>
+        <button
+          className="primary"
+          onClick={() => {
+            const { key, ...data } = cfg;
+            localStorage.settings = JSON.stringify(data);
+            localStorage.removeItem('aiKey');
+            sessionStorage.removeItem('aiKey');
+            if (remember) localStorage.aiKey = key;
+            save(cfg, ok);
+            close();
+          }}
+        >
+          Сохранить
+        </button>
+      </div>
+    </Dialog>
+  );
+}
+export const busy = (j) => ['running', 'queued'].includes(j?.state);
+export function Jobs({ jobs, pid, refresh, close }) {
+  return (
+    <Dialog title="Задания схемы" close={close}>
+      {!jobs.length && <p>В этой схеме пока нет заданий.</p>}
+      <div className="jobs">
+        {jobs.map((j) => (
+          <article key={j.id}>
+            <div className="row">
+              {busy(j) ? (
+                <LoaderCircle className="spin" />
+              ) : j.state === 'done' ? (
+                <CheckCircle2 color="#108665" />
+              ) : (
+                <AlertTriangle color="#d55a3c" />
+              )}
+              <b className="grow">{j.name}</b>
+              {j.state === 'done' && (
+                <button
+                  className="outline"
+                  onClick={async () => download(await api('jobs/' + j.id, undefined, pid), j.name)}
+                >
+                  <ArrowDownToLine />
+                  Скачать
+                </button>
+              )}
+              {!busy(j) && (
+                <button
+                  aria-label="Удалить задание"
+                  onClick={async () => {
+                    if (confirm('Удалить задание и результат?')) {
+                      await api('jobs/' + j.id, undefined, pid, 'DELETE');
+                      refresh();
+                    }
+                  }}
+                >
+                  <Trash2 />
+                </button>
+              )}
+            </div>
+            <small>
+              <Clock3 />
+              {new Date(j.created * 1000).toLocaleString('ru')} · {j.seconds} с · Связей {j.links} ·
+              Версия {j.rev}
+            </small>
+            <p>
+              {j.step}{' '}
+              {j.state === 'queued'
+                ? ' №' + j.position
+                : j.total
+                  ? ' · ' + j.done + ' / ' + j.total
+                  : ''}
+            </p>
+            {busy(j) && <progress value={j.done} max={j.total || 1} />}
+            {j.warnings.map((w) => (
+              <p className="warn" key={w}>
+                {w}
+              </p>
+            ))}
+          </article>
+        ))}
+      </div>
+    </Dialog>
+  );
+}

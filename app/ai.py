@@ -102,7 +102,11 @@ def call(cfg, messages=None):
                     raise ValueError("ИИ отклонил ключ или доступ к модели")
                 if r.status_code == 404:
                     raise ValueError("Адрес API или модель не найдены")
-                if r.status_code in (400, 422) and cfg.no_thinking:
+                if (
+                    messages is not None
+                    and r.status_code in (400, 422)
+                    and cfg.no_thinking
+                ):
                     for k in ("thinking", "enable_thinking", "reasoning_effort"):
                         body.pop(k, None)
                     r = client.post(

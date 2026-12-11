@@ -71,16 +71,17 @@ function CardContent({ id: key, data }) {
   const { n, meta, docName, inputs, mode, template, owner, phase } = data;
   const source = n.kind === 'block',
     output = key === 'output',
-    templ = mode === 'template';
+    templ = mode === 'template',
+    bySection = templ && !!template;
   const sections = useMemo(() => {
     const groups = new Map();
-    if (templ)
+    if (bySection)
       inputs.forEach((e, i) => {
         if (!groups.has(e.section)) groups.set(e.section, []);
         groups.get(e.section).push({ e, i });
       });
     return groups;
-  }, [templ, inputs]);
+  }, [bySection, inputs]);
   // React Flow batches size measurements for the whole graph. Only a
   // redistribution of ports at the same total height needs an explicit refresh.
   const updateInternals = useUpdateNodeInternals();
@@ -192,9 +193,9 @@ function CardContent({ id: key, data }) {
               {template?.name || 'Загрузить итоговый DOCX'}
             </button>
           )}
-          {!templ && inputs.length > 0 && (
+          {!bySection && inputs.length > 0 && (
             <>
-              <div className="order-heading">Порядок в документе</div>
+              <div className="order-heading">{templ ? 'Порядок блоков' : 'Порядок в документе'}</div>
               <OutputList inputs={inputs} update={update} editEdge={editEdge} unlink={unlink} />
             </>
           )}
@@ -214,15 +215,15 @@ function CardContent({ id: key, data }) {
                 </div>
               );
             })}
-          {templ && inputs.some((e) => e.section == null) && (
+          {bySection && inputs.some((e) => e.section == null) && (
             <p className="warn">Нажмите на название блока и выберите раздел</p>
           )}
-          {templ && inputs.map((e, i) => e.section == null && row(e, i))}
+          {bySection && inputs.map((e, i) => e.section == null && row(e, i))}
           <div className="next-input">
-            <Socket sid="append" title={templ ? 'Подключить без раздела' : 'Добавить в конец'} />
+            <Socket sid="append" title={bySection ? 'Подключить без раздела' : 'Добавить в конец'} />
             {inputs.length ? (
               <div className="next-label">
-                <Plus /> {templ ? 'Подключить без раздела' : 'Добавить в конец'}
+                <Plus /> {bySection ? 'Подключить без раздела' : 'Добавить в конец'}
               </div>
             ) : (
               <div className="emptyoutput">
@@ -231,15 +232,17 @@ function CardContent({ id: key, data }) {
               </div>
             )}
           </div>
-          {templ ? (
-            <small>Порядок задан разделами DOCX и исходниками</small>
-          ) : (
-            inputs.length > 1 && (
-              <small className="order-hint">
-                <GripVertical />
-                Перетащите строку или измените номер
-              </small>
-            )
+          {bySection && <small>Порядок задан разделами DOCX и исходниками</small>}
+          {!bySection && inputs.length > 1 && (
+            <small>
+              <GripVertical />
+              Перетащите строку или измените номер
+            </small>
+          )}
+          {templ && !template && inputs.length > 0 && (
+            <small>
+              Для сборки в этом порядке выберите «Новый документ». Шаблон задаст свой порядок разделов.
+            </small>
           )}
         </>
       )}

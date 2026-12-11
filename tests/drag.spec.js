@@ -326,9 +326,14 @@ test('separate Output ports follow drag, buttons and numbers through save, expor
   await checkPorts(page, [b, a, c]);
   await rows.first().locator('.order-grip').press('ArrowDown');
   await checkPorts(page, [a, b, c]);
+  // Opening the mapping view before a template is uploaded must not lock the order.
+  await page.getByLabel('Способ сборки').selectOption('template');
+  await expect(page.locator('.output .warn')).toHaveCount(0);
   const number = rows.last().locator('.order-number');
   await number.fill('1');
   await number.press('Enter');
+  await checkPorts(page, [c, a, b]);
+  await page.getByLabel('Способ сборки').selectOption('new');
   await checkPorts(page, [c, a, b]);
   expect(await output.evaluate((e) => e.style.transform)).toBe(position);
   await expect(page.locator('footer')).toContainText('Сохранено');

@@ -83,7 +83,7 @@ test('a move replays against edge ids, preserving transform inputs and concurren
     c = output('c');
   const first = { id: '1', target: c.source },
     second = { id: '2', target: c.source };
-  const s = { mode: 'new', edges: [a, first, b, second, c] };
+  const s = { mode: 'new', nodes: [], edges: [a, first, b, second, c] };
   const move = () => moveOutput(s, 'a', 'c', true);
   s.edges.unshift(output('added'));
   b.instruction = 'Оставить ссылки';
@@ -99,5 +99,11 @@ test('a move replays against edge ids, preserving transform inputs and concurren
   moveOutput(s, 'b', '1', false);
   s.mode = 'template';
   moveOutput(s, 'b', 'a', true);
-  assert.deepEqual(s.edges.slice(1), [first, b, second, a]);
+  assert.deepEqual(
+    ordered(s, []).map((e) => e.id),
+    ['added', 'a', 'b'],
+  );
+  s.template = 'assigned';
+  moveOutput(s, 'b', 'a', false);
+  assert.deepEqual(s.edges.slice(1), [first, second, a, b]);
 });

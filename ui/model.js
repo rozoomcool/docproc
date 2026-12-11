@@ -61,7 +61,7 @@ export function sources(s, key, index = graphIndex(s)) {
 }
 export function ordered(s, docs, index = graphIndex(s)) {
   const edges = index.inputs.get('output') || [];
-  if (s.mode !== 'template') return edges;
+  if (s.mode !== 'template' || !edges.some((e) => e.section != null)) return edges;
   const ranks = new Map(),
     order = new Map(docs.map((d, i) => [d.id, i]));
   function compare(a, b) {
@@ -79,13 +79,15 @@ export function ordered(s, docs, index = graphIndex(s)) {
     return ranks.get(e.source);
   }
   return [...edges].sort(
-    (a, b) => (a.section ?? Infinity) - (b.section ?? Infinity) || compare(rank(a), rank(b)),
+    (a, b) =>
+      (a.section ?? Infinity) - (b.section ?? Infinity) ||
+      (a.section == null ? 0 : compare(rank(a), rank(b))),
   );
 }
 // Identify both ends by edge ID so a replay after a concurrent insert still
 // moves the intended input. The order of inputs to transforms never changes.
 export function moveOutput(s, edgeId, anchorId, after) {
-  if (s.mode === 'template' || edgeId === anchorId) return;
+  if ((s.mode === 'template' && s.template) || edgeId === anchorId) return;
   const find = (id) => s.edges.findIndex((e) => e.target === 'output' && e.id === id);
   const from = find(edgeId);
   const anchor = find(anchorId);

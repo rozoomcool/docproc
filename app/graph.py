@@ -25,7 +25,7 @@ class Rule(BaseModel):
 
 class Node(Rule):
     id: Id
-    kind: Literal["block", "transform"]
+    kind: Literal["block", "document", "transform"]
     doc: Id | None = None
     block: int = Field(default=0, ge=0)
     tables: bool = True
@@ -58,7 +58,7 @@ class Sheet(BaseModel):
         if (
             len(nodes) != len(self.nodes)
             or "output" in nodes
-            or len(set(e.id for e in self.edges)) != len(self.edges)
+            or len({e.id for e in self.edges}) != len(self.edges)
         ):
             raise ValueError("Повторяющиеся идентификаторы графа")
         parents = defaultdict(list)
@@ -102,10 +102,13 @@ class State(BaseModel):
             if s.template and (s.template not in files or s.template in self.docs):
                 raise ValueError("Итоговый DOCX недоступен")
             for n in s.nodes:
-                if n.kind == "block" and (
-                    n.doc not in self.docs or n.block >= files[n.doc]["blocks"]
-                ):
-                    raise ValueError("Исходный блок недоступен")
+                if n.kind in ("block", "document"):
+                    if n.doc not in self.docs or not files[n.doc]["blocks"]:
+                        raise ValueError(
+                            "Исходный документ недоступен или не содержит блоков"
+                        )
+                    if n.kind == "block" and n.block >= files[n.doc]["blocks"]:
+                        raise ValueError("Исходный блок недоступен")
             for e in s.edges:
                 if (
                     e.section is not None
@@ -134,9 +137,28 @@ class Start(BaseModel):
     ai: Settings = Field(default_factory=Settings)
 
 
+def join_text(parts):
+    """Keep each object with its own DOCX and merge adjacent paragraphs in linear time."""
+    paragraphs = []
+    for kind, value, src in parts:
+        if kind == "text":
+            paragraphs.append(value)
+            continue
+        if paragraphs:
+            yield "text", "\n\n".join(paragraphs), None
+            paragraphs.clear()
+        yield kind, value, src
+    if paragraphs:
+        yield "text", "\n\n".join(paragraphs), None
+
+
 class Plan:
-    def __init__(self, state, request):
+    def __init__(self, state, request, files=None):
         self.ai = request.ai
+        self.names = {
+            d: (files or {}).get(d, {}).get("name") or f"Документ №{i}"
+            for i, d in enumerate(state.docs, 1)
+        }
         s = next((x for x in state.sheets if x.id == request.sheet), None)
         if not s or not state.docs:
             raise ValueError("Выберите схему и добавьте исходные документы")
@@ -148,7 +170,7 @@ class Plan:
         self.refs = set([self.template] if self.template else [])
         ranks = {d: i for i, d in enumerate(state.docs)}
         seen = set()
-        pairs = set()
+        assigned = defaultdict(set)
         for out in self.parents["output"]:
             if self.template and out.section is None:
                 raise ValueError("Назначьте раздел каждому входу Output")
@@ -161,13 +183,15 @@ class Plan:
             positions = []
             self.validate(out)
             for n in stages:
-                if n.kind == "block":
+                if n.kind in ("block", "document"):
                     self.refs.add(n.doc)
-                    positions.append((ranks[n.doc], n.block))
-                    key = (n.doc, n.block, out.section)
-                    if self.template and key in pairs:
-                        raise ValueError("Повторная связь с тем же разделом")
-                    pairs.add(key)
+                    block = n.block if n.kind == "block" else None
+                    positions.append((ranks[n.doc], block or 0))
+                    if self.template:
+                        used = assigned[n.doc, out.section]
+                        if None in used or block in used or (block is None and used):
+                            raise ValueError("Повторная связь с тем же разделом")
+                        used.add(block)
                 else:
                     if not self.parents[n.id]:
                         raise ValueError("У преобразования нет входов")
@@ -217,26 +241,26 @@ class Plan:
             results = {}
             names = {}
 
-            def apply(rule, parts, title, reserved=True):
+            def apply(rule, parts, title, reserved=True, heading=heading):
                 nonlocal done, total
                 label = ai.RULES[rule.rule] + " · " + title + " → " + heading
+                node_id = rule.id if isinstance(rule, Node) else rule.source
                 if rule.rule == "direct":
-                    split = parts
-                else:
-                    split = [
-                        (k, chunk, src)
-                        for k, v, src in parts
-                        for chunk in (chunks(v) if k == "text" else [v])
-                    ]
+                    progress(done, total, label, node_id)
+                    done += 1
+                    return parts
+                split = [
+                    (k, chunk, src)
+                    for k, v, src in parts
+                    for chunk in (chunks(v) if k == "text" else [v])
+                ]
                 count = sum(k == "text" for k, _, _ in split)
                 total += max(1, count) - int(reserved)
-                node_id = rule.id if isinstance(rule, Node) else rule.source
                 progress(done, total, label, node_id)
                 result = []
                 for k, v, src in split:
                     if k == "text":
-                        if rule.rule != "direct":
-                            v = ai.transform(self.ai, rule, v, warnings, label)
+                        v = ai.transform(self.ai, rule, v, warnings, label)
                         done += 1
                         progress(done, total, label, node_id)
                     result.append((k, v, src))
@@ -244,16 +268,22 @@ class Plan:
                     done += 1
                 return result
 
-            def read(edge):
+            def read(edge, results=results):
                 n = self.nodes[edge.source]
                 tables = n.tables if edge.tables is None else edge.tables
                 figures = n.figures if edge.figures is None else edge.figures
-                if n.kind == "block":
+                if n.kind in ("block", "document"):
                     src = sources[n.doc]
-                    items = [
-                        (k, v, src)
-                        for k, v in src.blocks[n.block].fragments(tables, figures)
-                    ]
+                    blocks = (
+                        src.blocks if n.kind == "document" else [src.blocks[n.block]]
+                    )
+                    items = list(
+                        join_text(
+                            (k, v, src)
+                            for block in blocks
+                            for k, v in block.fragments(tables, figures)
+                        )
+                    )
                 else:
                     items = [
                         part
@@ -264,6 +294,12 @@ class Plan:
                 return items
 
             for n in route:
+                if n.kind == "document":
+                    names[n.id] = self.names[n.doc]
+                    self.statuses[n.id] = "done"
+                    if not any(b.parts for b in sources[n.doc].blocks):
+                        warnings.append("Нет содержимого: " + names[n.id])
+                    continue
                 if n.kind == "block":
                     b = sources[n.doc].blocks[n.block]
                     names[n.id] = b.title
@@ -279,11 +315,8 @@ class Plan:
                     parts = read(e)
                     if e.rule != "direct":
                         parts = apply(e, parts, names[e.source], False)
-                    for k, v, src in parts:
-                        if k == "text" and joined and joined[-1][0] == "text":
-                            v = joined.pop()[1] + "\n\n" + v
-                        joined.append((k, v, src))
-                results[n.id] = apply(n, joined, names[n.id])
+                    joined.extend(parts)
+                results[n.id] = apply(n, list(join_text(joined)), names[n.id])
             parts = apply(out, read(out), names[out.source])
             if parts:
                 writer.insert(dest, parts)

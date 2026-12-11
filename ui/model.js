@@ -22,6 +22,22 @@ export const blockNode = (doc, block, x = 30, y = 60) => ({
   x,
   y,
 });
+// A whole file remains one source even when its index contains thousands of blocks.
+export const documentNode = (doc, x, y) => ({ ...blockNode(doc, 0, x, y), kind: 'document' });
+const summaries = new WeakMap();
+export function documentMeta(doc) {
+  if (!doc) return;
+  if (!summaries.has(doc)) {
+    const summary = { title: doc.name, count: doc.blocks.length, tables: 0, figures: 0, empty: true };
+    for (const b of doc.blocks) {
+      summary.tables += b.tables || 0;
+      summary.figures += b.figures || 0;
+      if (!b.empty) summary.empty = false;
+    }
+    summaries.set(doc, summary);
+  }
+  return summaries.get(doc);
+}
 export const transformNode = (x, y) => ({
   id: id(),
   kind: 'transform',
@@ -30,7 +46,10 @@ export const transformNode = (x, y) => ({
   x,
   y,
 });
-export const block = (n, docs) => docs.find((d) => d.id === n?.doc)?.blocks[n.block];
+export function block(n, docs) {
+  const d = docs.find((d) => d.id === n.doc);
+  return n.kind === 'document' ? documentMeta(d) : d?.blocks[n.block];
+}
 export const incoming = (s, key) => s.edges.filter((e) => e.target === key);
 export const node = (s, key) => s.nodes.find((n) => n.id === key);
 export function graphIndex(s) {
@@ -51,7 +70,7 @@ export function sources(s, key, index = graphIndex(s)) {
     if (seen.has(k)) continue;
     seen.add(k);
     const n = index.nodes.get(k);
-    if (n?.kind === 'block') found.push(n);
+    if (n?.kind === 'block' || n?.kind === 'document') found.push(n);
     else {
       const inputs = index.inputs.get(k) || [];
       for (let i = inputs.length - 1; i >= 0; i--) pending.push(inputs[i].source);
@@ -71,7 +90,7 @@ export function ordered(s, docs, index = graphIndex(s)) {
     if (!ranks.has(e.source)) {
       let best = [Infinity, 0];
       for (const n of sources(s, e.source, index)) {
-        const pos = [order.get(n.doc) ?? -1, n.block];
+        const pos = [order.get(n.doc) ?? -1, n.kind === 'document' ? 0 : n.block];
         if (compare(pos, best) < 0) best = pos;
       }
       ranks.set(e.source, best);
@@ -85,10 +104,10 @@ export function ordered(s, docs, index = graphIndex(s)) {
   );
 }
 // Identify both ends by edge ID so a replay after a concurrent insert still
-// moves the intended input. The order of inputs to transforms never changes.
-export function moveOutput(s, edgeId, anchorId, after) {
-  if ((s.mode === 'template' && s.template) || edgeId === anchorId) return;
-  const find = (id) => s.edges.findIndex((e) => e.target === 'output' && e.id === id);
+// moves the intended input. Each target owns an independent order.
+export function moveInput(s, target, edgeId, anchorId, after) {
+  if ((target === 'output' && s.mode === 'template' && s.template) || edgeId === anchorId) return;
+  const find = (id) => s.edges.findIndex((e) => e.target === target && e.id === id);
   const from = find(edgeId);
   const anchor = find(anchorId);
   if (from < 0 || anchor < 0) return;
@@ -114,6 +133,40 @@ export function connect(s, source, target, section = null, edgeId = id()) {
   if (prev) return prev.id;
   s.edges.push({ id: edgeId, source, target, section, rule: 'direct' });
   return edgeId;
+}
+// Generate ids before scheduling this edit. On revision conflicts a replay must
+// keep those ids and skip inputs another participant has already connected.
+export function attachSources(target, sources) {
+  const additions = sources.map((n) => ({ n, edgeId: id() }));
+  return (s) => {
+    const t = node(s, target);
+    if (t?.kind !== 'transform') throw Error('Преобразование уже удалено');
+    const idx = graphIndex(s);
+    const linked = (idx.inputs.get(target) || []).map((e) => idx.nodes.get(e.source));
+    const x = t.x - 365;
+    const occupied = s.nodes
+      .filter((n) => Math.abs(n.x - x) < 335)
+      .map((n) => [
+        n.y,
+        n.y + (n.kind === 'transform' ? 350 + 54 * (idx.inputs.get(n.id)?.length || 0) : 215),
+      ])
+      .sort((a, b) => a[0] - b[0]);
+    let y = t.y;
+    for (const { n, edgeId } of additions) {
+      if (
+        linked.some(
+          (v) => v.kind === n.kind && v.doc === n.doc && (v.kind === 'document' || v.block === n.block),
+        )
+      )
+        continue;
+      if (idx.nodes.has(n.id)) continue;
+      for (const [top, bottom] of occupied) if (y < bottom && y + 215 > top) y = bottom;
+      s.nodes.push({ ...n, x, y });
+      s.edges.push({ id: edgeId, source: n.id, target, section: null, rule: 'direct' });
+      linked.push(n);
+      y += 215;
+    }
+  };
 }
 // A file's parsed block index is immutable. Build the title lookup once for
 // all connections, preserving the number and proximity rules for duplicates.
@@ -177,6 +230,7 @@ export function serialize(s, docs, template) {
     nodes: s.nodes.map((n) => {
       const index = docs.findIndex((d) => d.id === n.doc);
       const common = { id: n.id, kind: n.kind, x: n.x, y: n.y, tables: n.tables, figures: n.figures };
+      if (n.kind === 'document') return { ...common, source: index + 1 };
       return n.kind === 'block'
         ? { ...common, source: index + 1, ...ref(docs[index], n.block) }
         : { ...common, ...cleanRule(n) };
@@ -255,7 +309,19 @@ export function restore(file, docs, template) {
     for (const v of file.nodes) {
       let n;
       if (v.kind === 'block') n = input(v);
-      else if (v.kind === 'transform') {
+      else if (v.kind === 'document') {
+        const doc = docs[v.source - 1];
+        if (!doc?.blocks.length) {
+          missing.push(doc?.name || 'Документ №' + v.source);
+          continue;
+        }
+        n = {
+          ...documentNode(doc.id, v.x, v.y),
+          tables: v.tables !== false,
+          figures: v.figures !== false,
+        };
+        sheet.nodes.push(n);
+      } else if (v.kind === 'transform') {
         n = { ...transformNode(v.x, v.y), ...cleanRule(v) };
         sheet.nodes.push(n);
       } else throw Error('Неизвестный тип ноды');

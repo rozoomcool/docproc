@@ -1,6 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   X,
+  Upload,
+  FileText,
   Trash2,
   ArrowDownToLine,
   Clock3,
@@ -11,7 +13,7 @@ import {
   Image,
 } from 'lucide-react';
 import { api, download, notify } from './live';
-import { rules, heading, block, node, sources, editText, mergeText } from './model';
+import { rules, heading, block, node, sources, editText, mergeText, graphIndex } from './model';
 
 export function Dialog({ title, close, children, locked = false }) {
   const ref = useRef();
@@ -419,6 +421,98 @@ export function Jobs({ jobs, pid, refresh, close, ask }) {
             ))}
           </article>
         ))}
+      </div>
+    </Dialog>
+  );
+}
+
+export function DocumentPicker({ docs, sheet, target, submit, close, onFiles }) {
+  const [selection, setSelection] = useState([]);
+  const [uploading, setUploading] = useState(false);
+  const picker = useRef();
+  const { nodes, inputs } = graphIndex(sheet);
+  const connected = new Set(
+    (inputs.get(target) || [])
+      .map((e) => nodes.get(e.source))
+      .filter((n) => n?.kind === 'document')
+      .map((n) => n.doc),
+  );
+  const available = docs.filter((d) => d.blocks.length && !connected.has(d.id));
+  const picked = available.filter((d) => selection.includes(d.id));
+  const all = available.length > 0 && picked.length === available.length;
+  return (
+    <Dialog title="Документы для преобразования" close={close}>
+      <p>
+        Выберите один или несколько файлов. В преобразование войдут все их блоки в порядке списка.
+        Отдельный блок можно перетащить из библиотеки прямо на ноду.
+      </p>
+      <div className="row">
+        <button className="outline" disabled={uploading} onClick={() => picker.current.click()}>
+          <Upload />
+          {uploading ? 'Загрузка…' : 'Загрузить DOCX'}
+        </button>
+        <input
+          ref={picker}
+          hidden
+          type="file"
+          multiple
+          accept=".docx"
+          aria-label="Загрузить документы в проект"
+          onChange={async (ev) => {
+            const files = [...ev.target.files];
+            ev.target.value = '';
+            setUploading(true);
+            try {
+              await onFiles(files);
+            } finally {
+              setUploading(false);
+            }
+          }}
+        />
+        <div className="grow" />
+        <button
+          disabled={!available.length}
+          onClick={() => setSelection(all ? [] : available.map((d) => d.id))}
+        >
+          {all ? 'Снять выбор' : 'Выбрать все'}
+        </button>
+      </div>
+      <div className="doc-options">
+        {!docs.length && <p className="pad">В проекте пока нет исходных документов.</p>}
+        {docs.map((doc, i) => {
+          const added = connected.has(doc.id);
+          const chosen = selection.includes(doc.id);
+          return (
+            <label key={doc.id} className={'row' + (chosen || added ? ' picked' : '')}>
+              <input
+                type="checkbox"
+                aria-label={doc.name}
+                checked={chosen || added}
+                disabled={added || !doc.blocks.length}
+                onChange={() =>
+                  setSelection(chosen ? selection.filter((id) => id !== doc.id) : [...selection, doc.id])
+                }
+              />
+              <FileText />
+              <span className="grow clip" title={doc.name}>
+                {i + 1}. {doc.name}
+              </span>
+              <small>
+                {added ? 'Подключён' : doc.blocks.length ? 'Блоков ' + doc.blocks.length : 'Нет блоков'}
+              </small>
+            </label>
+          );
+        })}
+      </div>
+      <div className="row end">
+        <button onClick={close}>Отмена</button>
+        <button
+          className="primary"
+          onClick={() => submit(picked)}
+          disabled={!picked.length || uploading}
+        >
+          Подключить{picked.length ? ' · ' + picked.length : ''}
+        </button>
       </div>
     </Dialog>
   );

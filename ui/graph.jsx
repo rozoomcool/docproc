@@ -34,7 +34,6 @@ import {
   Scan,
   ChevronRight,
   Link2,
-  AlertCircle,
 } from 'lucide-react';
 import {
   node,
@@ -46,12 +45,14 @@ import {
   rules,
   transformNode,
   blockNode,
+  documentNode,
+  attachSources,
 } from './model';
-import { Flags, Rule } from './dialogs';
+import { Flags, Rule, DocumentPicker } from './dialogs';
 import { notify } from './live';
 import { cardsFor, syncCards, sameFields, shareEdges } from './canvas';
 import { useHandler } from './hooks';
-import { inputPort, InputRow, OutputList } from './output';
+import { inputPort, InputRow, InputList } from './inputs';
 
 const Context = createContext(null);
 const colors = ['#008671', '#db5b24', '#ae40c8', '#4261e1', '#bb4079'];
@@ -67,9 +68,10 @@ function Socket({ out = false, sid, title }) {
   );
 }
 function CardContent({ id: key, data }) {
-  const { update, pick, modal, addEdge, remove, editEdge, presence } = useContext(Context);
+  const { update, pick, modal, addEdge, remove, editEdge, presence, chooseDocs } = useContext(Context);
   const { n, meta, docName, inputs, mode, template, owner, phase } = data;
-  const source = n.kind === 'block',
+  const whole = n.kind === 'document',
+    source = whole || n.kind === 'block',
     output = key === 'output',
     templ = mode === 'template',
     bySection = templ && !!template;
@@ -87,9 +89,9 @@ function CardContent({ id: key, data }) {
   const updateInternals = useUpdateNodeInternals();
   const previous = useRef(sections);
   useLayoutEffect(() => {
-    if (output && previous.current !== sections) updateInternals(key);
+    if (!source && previous.current !== sections) updateInternals(key);
     previous.current = sections;
-  }, [key, output, sections, updateInternals]);
+  }, [key, source, sections, updateInternals]);
   function patch(p) {
     update((s) => {
       const t = node(s, key);
@@ -101,14 +103,24 @@ function CardContent({ id: key, data }) {
     update((s) => (s.edges = s.edges.filter((v) => v.id !== e.id)));
   }
   function row(e, i) {
-    return (
-      <InputRow key={e.id} edge={e} index={i} output={output} editEdge={editEdge} unlink={unlink} />
-    );
+    return <InputRow key={e.id} edge={e} index={i} editEdge={editEdge} unlink={unlink} />;
   }
   return (
     <div
-      className={'card ' + (output ? 'output' : source ? 'docnode' : 'transform')}
+      className={
+        'card ' + (output ? 'output' : whole ? 'docnode whole-doc' : source ? 'docnode' : 'transform')
+      }
       style={owner ? { outline: '2px solid ' + color(owner) } : {}}
+      onDragOver={
+        n.kind === 'transform'
+          ? (ev) => {
+              if (ev.dataTransfer.types.includes('application/x-docproc'))
+                ev.currentTarget.classList.add('receiving');
+            }
+          : undefined
+      }
+      onDragLeave={(ev) => ev.currentTarget.classList.remove('receiving')}
+      onDrop={(ev) => ev.currentTarget.classList.remove('receiving')}
     >
       {owner && (
         <span className="peer-tag" style={{ background: color(owner) }}>
@@ -118,9 +130,11 @@ function CardContent({ id: key, data }) {
       )}
       <div className="cardtop">
         <GripVertical />
-        <span className="badgeIcon">{output ? <FileOutput /> : source ? <Boxes /> : <Sparkles />}</span>
+        <span className="badgeIcon">
+          {output ? <FileOutput /> : whole ? <FileText /> : source ? <Boxes /> : <Sparkles />}
+        </span>
         <strong className="grow clip">
-          {output ? 'Output' : source ? 'Исходный блок' : 'Преобразование'}
+          {output ? 'Output' : whole ? 'Весь документ' : source ? 'Исходный блок' : 'Преобразование'}
         </strong>
         {phase && (
           <small className={'phase ' + phase}>
@@ -135,28 +149,52 @@ function CardContent({ id: key, data }) {
           </button>
         )}
       </div>
-      {!source && !output && <Socket />}
       {source && (
         <>
-          <div className="sub clip">
-            <FileText />
-            {docName}
-          </div>
-          <button className="blocktitle nodrag" onClick={() => modal({ preview: meta })}>
-            {heading(meta) || 'Нет документа'}
-          </button>
-          {meta?.empty && <small>Пустой блок</small>}
+          {whole ? (
+            <>
+              <div className="sub">Все блоки · {meta?.count}</div>
+              <div className="blocktitle clip" title={docName}>
+                {docName}
+              </div>
+            </>
+          ) : (
+            <>
+              <div className="sub clip">
+                <FileText />
+                {docName}
+              </div>
+              <button className="blocktitle nodrag" onClick={() => modal({ preview: meta })}>
+                {heading(meta) || 'Нет документа'}
+              </button>
+            </>
+          )}
+          {meta?.empty && <small>{whole ? 'Нет содержимого' : 'Пустой блок'}</small>}
           <Flags value={n} meta={meta} patch={patch} />
         </>
       )}
       {!source && !output && (
         <>
-          {!inputs.length && (
-            <p className="muted">
-              <AlertCircle /> Подключите вход
-            </p>
+          {inputs.length > 0 && (
+            <>
+              <div className="order-heading">Входы · {inputs.length}</div>
+              <InputList
+                target={key}
+                inputs={inputs}
+                update={update}
+                editEdge={editEdge}
+                unlink={unlink}
+              />
+            </>
           )}
-          {inputs.map(row)}
+          <div className="next-input">
+            <Socket sid="append" title="Подключить ещё один вход" />
+            <button className="add-documents nodrag" onClick={() => chooseDocs(key)}>
+              <Plus />
+              Добавить документы
+            </button>
+          </div>
+          {!inputs.length && <p className="muted">Перетащите сюда DOCX или блоки из разных файлов.</p>}
           <Rule value={n} patch={patch} focus={(on) => presence({ editing: on ? key : null })} />
         </>
       )}
@@ -196,7 +234,13 @@ function CardContent({ id: key, data }) {
           {!bySection && inputs.length > 0 && (
             <>
               <div className="order-heading">{templ ? 'Порядок блоков' : 'Порядок в документе'}</div>
-              <OutputList inputs={inputs} update={update} editEdge={editEdge} unlink={unlink} />
+              <InputList
+                target={key}
+                inputs={inputs}
+                update={update}
+                editEdge={editEdge}
+                unlink={unlink}
+              />
             </>
           )}
           {templ &&
@@ -338,6 +382,7 @@ function Board(props) {
   const nodes = useCards(sheet, docs, template, peers, job, stream, flow);
   const selection = useRef([]);
   const [edge, setEdge] = useState(null);
+  const [picker, chooseDocs] = useState(null);
   const host = useRef();
   const viewKey = 'view:' + project + ':' + sheet.id;
   const saved = useMemo(() => JSON.parse(localStorage.getItem(viewKey) || 'null'), [viewKey]);
@@ -412,6 +457,49 @@ function Board(props) {
       if (!s.nodes.some((v) => v.id === n.id)) s.nodes.push(structuredClone(n));
     });
   }
+  function attach(target, additions) {
+    update(attachSources(target, additions));
+    // React Flow measures newly inserted sources on the next layout pass.
+    // Fit a small graph as a whole, but keep a large one near this transform.
+    requestAnimationFrame(() =>
+      requestAnimationFrame(async () => {
+        if (!host.current) return;
+        const focus = sheet.nodes.length > 25 ? [{ id: target }, ...additions] : undefined;
+        await flow.fitView({ padding: 0.15, maxZoom: 1, nodes: focus });
+        if (host.current) localStorage.setItem(viewKey, JSON.stringify(flow.getViewport()));
+      }),
+    );
+  }
+  function dropSource(ev) {
+    ev.preventDefault();
+    const payload = ev.dataTransfer.getData('application/x-docproc');
+    if (!payload) return;
+    try {
+      const { doc, index, whole } = JSON.parse(payload);
+      const file = docs.find((d) => d.id === doc);
+      if (!file?.blocks.length || (!whole && (!Number.isInteger(index) || !file.blocks[index])))
+        return notify('Источник недоступен');
+      const p = point(ev);
+      const n = whole
+        ? documentNode(doc, p.x - 90, p.y - 25)
+        : blockNode(doc, index, p.x - 90, p.y - 25);
+      const target = ev.target.closest('.transform')?.closest('.react-flow__node')?.dataset.id;
+      if (!target) return add(n);
+      const existing = sheet.edges.find((e) => {
+        const src = byId.get(e.source);
+        return (
+          e.target === target &&
+          src?.kind === n.kind &&
+          src.doc === doc &&
+          (whole || src.block === index)
+        );
+      });
+      if (existing) return notify('Этот источник уже подключён');
+      attach(target, [n]);
+    } catch (error) {
+      notify(error);
+    }
+  }
   const byId = useMemo(() => new Map(sheet.nodes.map((n) => [n.id, n])), [sheet.nodes]);
   const lastEdges = useRef([]);
   const edges = useMemo(
@@ -431,7 +519,7 @@ function Board(props) {
             target: e.target,
             selected: edge === e.id,
             animated: job?.state === 'running' && job.node === e.source,
-            targetHandle: e.target === 'output' ? inputPort(e.id) : undefined,
+            targetHandle: inputPort(e.id),
             label: [e.rule !== 'direct' ? rules[e.rule] : '', ...flags].filter(Boolean).join(' '),
             ...strokes[stroke],
             interactionWidth: 18,
@@ -447,7 +535,7 @@ function Board(props) {
     const r = host.current.getBoundingClientRect();
     const p = flow.screenToFlowPosition({ x: r.left + r.width * 0.47, y: r.top + r.height * 0.5 });
     const count = sheet.nodes.filter((n) => n.kind === 'transform').length;
-    add(transformNode(p.x - 112, p.y - 130 + count * 60));
+    add(transformNode(p.x - 163, p.y - 146 + count * 60));
   }
   function layout() {
     update((s) => {
@@ -463,7 +551,7 @@ function Board(props) {
         for (const n of current) {
           n.x = level * 355 + 40;
           n.y = y;
-          y += n.kind === 'block' ? 235 : 305 + (inputs.get(n.id) || []).length * 34;
+          y += n.kind !== 'transform' ? 235 : 360 + (inputs.get(n.id) || []).length * 54;
           remaining.delete(n.id);
         }
         level++;
@@ -494,6 +582,7 @@ function Board(props) {
   const commands = {
     update: useHandler(update),
     pick: useHandler(props.pick),
+    chooseDocs,
     modal: props.modal,
     addEdge: useHandler(addEdge),
     remove: useHandler(remove),
@@ -540,6 +629,22 @@ function Board(props) {
   });
   return (
     <Context.Provider value={handlers.current}>
+      {picker && byId.has(picker) && (
+        <DocumentPicker
+          docs={docs}
+          sheet={sheet}
+          target={picker}
+          onFiles={props.onFiles}
+          close={() => chooseDocs(null)}
+          submit={(files) => {
+            attach(
+              picker,
+              files.map((d) => documentNode(d.id)),
+            );
+            chooseDocs(null);
+          }}
+        />
+      )}
       <div
         ref={host}
         className="graph"
@@ -549,14 +654,7 @@ function Board(props) {
           e.preventDefault();
           e.dataTransfer.dropEffect = 'copy';
         }}
-        onDrop={(e) => {
-          e.preventDefault();
-          const payload = e.dataTransfer.getData('application/x-docproc');
-          if (!payload) return;
-          const { doc, index } = JSON.parse(payload),
-            p = point(e);
-          add(blockNode(doc, index, p.x - 90, p.y - 25));
-        }}
+        onDrop={dropSource}
       >
         <div className="floatbar">
           <button onClick={addTransform}>

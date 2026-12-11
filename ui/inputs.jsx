@@ -1,12 +1,12 @@
 import React, { useLayoutEffect, useRef } from 'react';
 import { Handle, Position } from '@xyflow/react';
 import { ChevronDown, ChevronUp, GripVertical, Sparkles, X } from 'lucide-react';
-import { moveOutput, rules } from './model';
+import { moveInput, rules } from './model';
 import { notify } from './live';
 
 export const inputPort = (id) => 'input-' + id;
 
-export function InputRow({ edge, index, output, editEdge, unlink, children }) {
+export function InputRow({ edge, index, editEdge, unlink, children }) {
   // A visual cue only, independent of graph selection and team presence.
   const trace = useRef([]);
   function clearTrace() {
@@ -27,24 +27,23 @@ export function InputRow({ edge, index, output, editEdge, unlink, children }) {
       className="inrow nodrag"
       data-label={edge.label}
       onClick={(ev) => ev.stopPropagation()}
-      onPointerEnter={output ? highlight : undefined}
-      onPointerLeave={output ? clearTrace : undefined}
+      onPointerEnter={highlight}
+      onPointerLeave={clearTrace}
     >
-      {output && (
-        <Handle
-          type="target"
-          id={inputPort(edge.id)}
-          position={Position.Left}
-          title={`Вход ${index + 1} · ${edge.label}`}
-        />
-      )}
+      <Handle
+        type="target"
+        id={inputPort(edge.id)}
+        position={Position.Left}
+        title={`Вход ${index + 1} · ${edge.label}`}
+      />
       {children || <span className="index">{index + 1}</span>}
       <button
         className="clip grow"
-        title={edge.label + ' · Настроить связь'}
+        title={[edge.label, edge.detail, 'Настроить связь'].filter(Boolean).join(' · ')}
         onClick={() => editEdge(edge.id)}
       >
         {edge.label}
+        {edge.detail && <span className="input-detail clip">{edge.detail}</span>}
       </button>
       {edge.rule !== 'direct' && <Sparkles size={13} title={rules[edge.rule]} />}
       <button title="Отключить" onClick={() => unlink(edge)}>
@@ -56,14 +55,14 @@ export function InputRow({ edge, index, output, editEdge, unlink, children }) {
 
 // Keep the gesture local. The ports and the document only move on drop.
 // All rows have the same height, so one measurement also accounts for zoom.
-export function OutputList({ inputs, update, ...actions }) {
+export function InputList({ target, inputs, update, ...actions }) {
   const drag = useRef(null);
   const count = inputs.length;
   function move(from, to) {
     if (from === to || !inputs[to]) return;
     const id = inputs[from].id,
       anchor = inputs[to].id;
-    update((s) => moveOutput(s, id, anchor, from < to));
+    update((s) => moveInput(s, target, id, anchor, from < to));
   }
   function cancel() {
     const d = drag.current;
@@ -130,10 +129,10 @@ export function OutputList({ inputs, update, ...actions }) {
   }
   return (
     <div
-      className="output-list nodrag nopan"
+      className="input-list nodrag nopan"
       style={{ '--digits': String(count).length }}
       role="group"
-      aria-label="Порядок блоков в документе"
+      aria-label={target === 'output' ? 'Порядок блоков в документе' : 'Порядок входов преобразования'}
       onPointerMove={preview}
       onPointerUp={drop}
       onPointerCancel={cancel}
@@ -143,7 +142,7 @@ export function OutputList({ inputs, update, ...actions }) {
       }}
     >
       {inputs.map((e, i) => (
-        <InputRow key={e.id} edge={e} index={i} output {...actions}>
+        <InputRow key={e.id} edge={e} index={i} {...actions}>
           <input
             key={i}
             className="index order-number"

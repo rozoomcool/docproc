@@ -821,8 +821,11 @@ footer button {
   background: transparent;
   text-decoration: underline;
 }
+.card.transform,
 .card.output {
   width: 326px;
+}
+.card.output {
   border: 1px solid #a7dcd0;
 }
 .output .badgeIcon,
@@ -836,6 +839,84 @@ footer button {
 }
 .output small {
   margin-top: 12px;
+}
+.card.transform {
+  border-color: #d9c4f3;
+}
+.card.transform.receiving {
+  box-shadow: 0 0 0 3px #aa73eb;
+  background: #fcf9ff;
+}
+.card.transform .inrow {
+  height: 54px;
+}
+.input-detail {
+  display: block;
+  font-size: 11px;
+  font-weight: 400;
+  margin-top: 2px;
+  color: var(--muted);
+}
+.whole-doc .blocktitle {
+  white-space: nowrap;
+}
+.fileRow button[draggable='true'] {
+  cursor: grab;
+}
+.card.transform .add-documents {
+  width: 100%;
+  padding: 8px;
+  border: 1px dashed #c9afea;
+  color: #7445ac;
+  font-size: 12px;
+  background: #faf7ff;
+  margin-bottom: 8px;
+}
+.card.transform .add-documents:hover {
+  background: #f2ebff;
+  border-color: #9162d7;
+}
+.transform .next-input > .react-flow__handle {
+  border: 2px solid #935acb;
+  background: white;
+  box-shadow: 0 0 0 2px white;
+}
+.transform .next-input > .react-flow__handle:is(:hover, .valid) {
+  background: #935acb;
+  box-shadow: 0 0 0 4px #935acb30;
+}
+.card.transform .input-list input.order-number {
+  background: #f3ecfd;
+  color: #7642ad;
+}
+.doc-options {
+  max-height: min(42vh, 380px);
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.doc-options label.row {
+  display: flex;
+  gap: 9px;
+  padding: 13px 10px;
+  cursor: pointer;
+}
+.doc-options label + label {
+  border-top: 1px solid var(--line);
+}
+.doc-options label:hover {
+  background: #f6f8fc;
+}
+.doc-options label.picked {
+  background: var(--soft);
+  color: var(--blue);
+}
+.doc-options label:has(:disabled) {
+  color: var(--muted);
+  cursor: default;
+}
+.doc-options small {
+  white-space: nowrap;
 }
 .transform .badgeIcon {
   color: #8851ca;
@@ -881,11 +962,11 @@ footer button {
 .section .row > .react-flow__handle {
   top: 22px;
 }
-.output .inrow,
+.card .inrow,
 .next-input {
   position: relative;
 }
-.output .inrow > .react-flow__handle,
+.card .inrow > .react-flow__handle,
 .next-input > .react-flow__handle {
   left: -17px;
 }
@@ -923,13 +1004,13 @@ footer button {
   font-weight: 600;
   font-size: 12px;
 }
-.output-list .inrow {
+.input-list .inrow {
   gap: 3px;
   height: 40px;
   padding: 5px 0;
   box-shadow: 0 1px #edf0f5;
 }
-.output-list .inrow:last-child {
+.input-list .inrow:last-child {
   box-shadow: none;
 }
 .react-flow__edge[data-traced] .react-flow__edge-path {
@@ -940,11 +1021,11 @@ footer button {
   border-color: #587cea;
   box-shadow: 0 0 0 3px #4775e828;
 }
-.output .inrow:hover,
-.output .inrow:focus-within {
+.card .inrow:hover,
+.card .inrow:focus-within {
   background: #f4faf8;
 }
-.card.output input.order-number {
+.card .input-list input.order-number {
   appearance: textfield;
   background: #e2f7f0;
   color: #096950;
@@ -958,8 +1039,8 @@ footer button {
   border: 1px solid transparent;
   border-radius: 6px;
 }
-.card.output input.order-number:focus,
-.card.output input.order-number:hover {
+.card .input-list input.order-number:focus,
+.card .input-list input.order-number:hover {
   background: white;
   border-color: #66b5a2;
 }
@@ -968,13 +1049,13 @@ input.order-number::-webkit-outer-spin-button {
   appearance: none;
   margin: 0;
 }
-.card.output .order-grip {
+.card .order-grip {
   cursor: grab;
   padding: 5px 1px;
   color: #74889b;
   touch-action: none;
 }
-.card.output .order-grip:disabled {
+.card .order-grip:disabled {
   cursor: default;
 }
 .order-arrows {
@@ -985,20 +1066,20 @@ input.order-number::-webkit-outer-spin-button {
 .inrow:focus-within .order-arrows {
   display: flex;
 }
-.output-list .inrow > button:last-child {
+.input-list .inrow > button:last-child {
   order: 2;
 }
-.card.output .order-arrows button:hover:enabled {
+.card .order-arrows button:hover:enabled {
   color: #096950;
   background: #d6f3eb;
 }
 .order-arrows button:disabled {
   opacity: 0.32;
 }
-.output-list .inrow.sorting .order-grip {
+.input-list .inrow.sorting .order-grip {
   cursor: grabbing;
 }
-.output-list .sorting::after {
+.input-list .sorting::after {
   content: attr(data-label);
   position: absolute;
   inset: 2px 0;
@@ -1015,7 +1096,7 @@ input.order-number::-webkit-outer-spin-button {
   text-overflow: ellipsis;
   box-shadow: 0 4px 12px #15443826;
 }
-.output-list [data-drop]::before {
+.input-list [data-drop]::before {
   position: absolute;
   content: '';
   left: 0;
@@ -1025,10 +1106,10 @@ input.order-number::-webkit-outer-spin-button {
   background: #119673;
   z-index: 6;
 }
-.output-list [data-drop='before']::before {
+.input-list [data-drop='before']::before {
   top: -1px;
 }
-.output-list [data-drop='after']::before {
+.input-list [data-drop='after']::before {
   bottom: -1px;
 }
 .inrow {

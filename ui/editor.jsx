@@ -464,7 +464,12 @@ function Library({
   const add = useHandler((i) => {
     if (provisional) return notify('Дождитесь проверки документа');
     if (!sheet) return notify('Сначала создайте или откройте схему');
-    const n = blockNode(d.id, i, 40, 40 + sheet.nodes.filter((n) => n.kind === 'block').length * 222);
+    const n = blockNode(
+      d.id,
+      i,
+      40,
+      40 + sheet.nodes.filter((n) => n.kind !== 'transform').length * 222,
+    );
     update((s) => {
       if (!s.nodes.some((v) => v.id === n.id)) s.nodes.push(structuredClone(n));
     });
@@ -486,6 +491,7 @@ function Library({
           {loading && <p className="pad">{loading}</p>}
           {docs.map((v, i) => (
             <FileRow
+              draggable
               key={v.id}
               index={i}
               doc={v}

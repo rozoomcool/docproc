@@ -340,3 +340,71 @@ def test_retry_policy(monkeypatch, status, attempts):
     with pytest.raises(ValueError):
         ai.call(ai.Settings(), [{"role": "user", "content": "Проверка"}])
     assert len(calls) == attempts
+
+
+def test_document_inputs_merge_in_list_order_and_validate(tmp_path, monkeypatch):
+    from app.graph import Plan, Start, State
+
+    paths = {}
+    for name in ("a", "b"):
+        d = Document()
+        d.add_paragraph("Вне разделов")
+        for n in (1, 2):
+            d.add_heading(f"Заголовок {name}{n}", 1)
+            d.add_paragraph(f"Текст {name}{n}")
+        paths[name] = tmp_path / f"{name}.docx"
+        d.save(paths[name])
+    state = State.model_validate(
+        {
+            "docs": ["a", "b"],
+            "sheets": [
+                {
+                    "id": "s",
+                    "name": "Сводка",
+                    "nodes": [
+                        {"id": "a1", "kind": "document", "doc": "a"},
+                        {"id": "b1", "kind": "document", "doc": "b"},
+                        {"id": "mix", "kind": "transform", "rule": "merge"},
+                    ],
+                    "edges": [
+                        {"id": "1", "source": "b1", "target": "mix"},
+                        {"id": "2", "source": "a1", "target": "mix"},
+                        {"id": "3", "source": "mix", "target": "output"},
+                    ],
+                }
+            ],
+        }
+    )
+    files = {i: {"name": p.name, "blocks": 2} for i, p in paths.items()}
+    state.check(files)
+    calls = []
+
+    def mock(cfg, rule, text, *args):
+        calls.append((rule.rule, text))
+        return "Сводка готова"
+
+    monkeypatch.setattr(ai, "transform", mock)
+    start = Start(sheet="s", rev=0)
+    plan = Plan(state, start, files)
+    output = tmp_path / "out.docx"
+    assert plan.refs == {"a", "b"}
+    assert not plan.run(paths.__getitem__, output, lambda *args: None)
+    assert calls == [("merge", "Текст b1\n\nТекст b2\n\nТекст a1\n\nТекст a2")]
+    assert [p.text for p in Document(output).paragraphs] == ["Сводка готова"]
+    files["a"]["blocks"] = 0
+    with pytest.raises(ValueError, match="не содержит блоков"):
+        state.check(files)
+    files["a"]["blocks"] = 2
+    sheet = state.sheets[0]
+    sheet.nodes[0].doc = "other"
+    with pytest.raises(ValueError, match="недоступен"):
+        state.check(files)
+    sheet.nodes[0].doc = "a"
+    sheet.template, sheet.mode = "t", "template"
+    sheet.edges[-1].section = 0
+    sheet.nodes[1].kind, sheet.nodes[1].doc, sheet.nodes[1].block = "block", "a", 1
+    with pytest.raises(ValueError, match="Повторная связь"):
+        Plan(state, start, files)
+    state.forget("a")
+    assert [n.id for n in sheet.nodes] == ["mix"]
+    assert [e.id for e in sheet.edges] == ["3"]

@@ -316,7 +316,7 @@ def run(
             )
         }
         state.check(files)
-        plan = graph.Plan(state, body)
+        plan = graph.Plan(state, body, files)
         sheet = next(s for s in state.sheets if s.id == body.sheet)
         base = (
             files[plan.template]["name"][:-5]

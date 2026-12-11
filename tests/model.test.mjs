@@ -1,6 +1,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { serialize, restore, mergeText, editText, ordered, connect, moveOutput } from '../ui/model.js';
+import {
+  serialize,
+  restore,
+  mergeText,
+  editText,
+  ordered,
+  connect,
+  moveInput,
+  documentNode,
+  attachSources,
+} from '../ui/model.js';
 test('parallel text editing', () => {
   const init = editText(null, 'Идея');
   const a = editText(init, 'Идея!');
@@ -84,26 +94,68 @@ test('a move replays against edge ids, preserving transform inputs and concurren
   const first = { id: '1', target: c.source },
     second = { id: '2', target: c.source };
   const s = { mode: 'new', nodes: [], edges: [a, first, b, second, c] };
-  const move = () => moveOutput(s, 'a', 'c', true);
+  const move = () => moveInput(s, 'output', 'a', 'c', true);
   s.edges.unshift(output('added'));
   b.instruction = 'Оставить ссылки';
   move();
   assert.deepEqual(s.edges.slice(1), [first, b, second, c, a]);
   move();
   assert.deepEqual(s.edges.slice(1), [first, b, second, c, a]);
-  moveOutput(s, 'c', 'b', false);
+  moveInput(s, 'output', 'c', 'b', false);
   assert.deepEqual(s.edges.slice(1), [first, c, b, second, a]);
   assert.equal(s.edges[2], c);
   s.edges.splice(2, 1);
   move();
-  moveOutput(s, 'b', '1', false);
+  moveInput(s, 'output', 'b', '1', false);
   s.mode = 'template';
-  moveOutput(s, 'b', 'a', true);
+  moveInput(s, 'output', 'b', 'a', true);
   assert.deepEqual(
     ordered(s, []).map((e) => e.id),
     ['added', 'a', 'b'],
   );
   s.template = 'assigned';
-  moveOutput(s, 'b', 'a', false);
+  moveInput(s, 'output', 'b', 'a', false);
   assert.deepEqual(s.edges.slice(1), [first, second, a, b]);
+});
+
+test('document sources stay compact, replay safely and keep transform order independent of Output', () => {
+  const docs = ['a', 'b'].map((id) => ({
+    id,
+    name: id + '.docx',
+    blocks: Array(10000).fill({ title: 'Заголовок' }),
+  }));
+  const s = {
+    mode: 'template',
+    template: 't',
+    nodes: [{ id: 'mix', kind: 'transform', rule: 'direct', x: 400, y: 10 }],
+    edges: [],
+  };
+  const edit = attachSources(
+    'mix',
+    docs.map((d) => documentNode(d.id)),
+  );
+  edit(s);
+  edit(s);
+  attachSources('mix', [documentNode('a')])(s);
+  assert.equal(s.nodes.length, 3);
+  assert.equal(s.edges.length, 2);
+  assert.notEqual(s.nodes[1].y, s.nodes[2].y);
+  connect(s, 'mix', 'output', 0);
+  const [a, b, out] = s.edges;
+  moveInput(s, 'mix', b.id, a.id, false);
+  moveInput(s, 'mix', b.id, out.id, true);
+  assert.deepEqual(s.edges, [b, a, out]);
+  const template = { id: 't', name: 'sample.docx', blocks: [{ title: 'Раздел' }] };
+  const file = serialize(s, docs, template);
+  assert.ok(JSON.stringify(file).length < 2000);
+  const { sheet } = restore(file, docs, template);
+  assert.deepEqual(
+    sheet.edges.slice(0, 2).map((e) => sheet.nodes.find((n) => n.id === e.source).doc),
+    ['b', 'a'],
+  );
+  assert.deepEqual(
+    sheet.nodes.map((n) => n.kind),
+    ['transform', 'document', 'document'],
+  );
+  assert.equal(sheet.edges[2].section, 0);
 });

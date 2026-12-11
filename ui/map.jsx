@@ -43,10 +43,19 @@ export function Drop({ onFiles, children, className = 'drop' }) {
     </div>
   );
 }
-export function FileRow({ doc, index, active, open, toggle, remove }) {
+export function FileRow({ doc, index, active, open, toggle, remove, draggable }) {
   return (
     <div className={'fileRow ' + (active ? 'active' : '')}>
-      <button className="grow clip" title={doc.name} onClick={toggle}>
+      <button
+        className="grow clip"
+        title={doc.name}
+        onClick={toggle}
+        draggable={!!draggable && !!doc.blocks.length}
+        onDragStart={(ev) => {
+          ev.dataTransfer.effectAllowed = 'copy';
+          ev.dataTransfer.setData('application/x-docproc', JSON.stringify({ doc: doc.id, whole: true }));
+        }}
+      >
         {open ? <ChevronDown /> : <ChevronRight />}
         <span className="index">{index + 1}</span>
         <span className="clip grow">{doc.name}</span>
@@ -109,7 +118,11 @@ export function Mapping({
     const counts = new Map();
     const links = outputs.flatMap((e) => {
       counts.set(e.section, (counts.get(e.section) || 0) + 1);
-      return sources(sheet, e.source, index).map((n) => ({ e, n, key: n.doc + ':' + n.block }));
+      return sources(sheet, e.source, index).map((n) => ({
+        e,
+        n,
+        key: n.kind === 'document' ? n.doc : n.doc + ':' + n.block,
+      }));
     });
     return { index, outputs, links, counts };
   }, [docs, sheet]);
@@ -192,7 +205,10 @@ export function Mapping({
   }, [sheet, docs, template, collapsed, edge]);
   const link = useHandler((k, idx) => {
     if (!k) return notify('Сначала выберите исходный заголовок');
-    const existing = links.find((l) => l.key === k && l.e.section === idx);
+    const existing = links.find(
+      (l) =>
+        (l.key === k || (l.n.kind === 'document' && l.n.doc === k.split(':')[0])) && l.e.section === idx,
+    );
     if (existing) return editEdge(existing.e.id);
     const [doc, block] = k.split(':'),
       n = blockNode(doc, +block, 30, 40 + sheet.nodes.length * 215),
@@ -204,7 +220,9 @@ export function Mapping({
           (e) =>
             e.target === 'output' &&
             e.section === idx &&
-            sources(s, e.source, idxGraph).some((t) => t.doc === doc && t.block === +block),
+            sources(s, e.source, idxGraph).some(
+              (t) => t.doc === doc && (t.kind === 'document' || t.block === +block),
+            ),
         )
       )
         return;

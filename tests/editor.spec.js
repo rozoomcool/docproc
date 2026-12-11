@@ -209,6 +209,15 @@ test('concurrent text, movement, Output order, offline edits and reconnect', asy
   await expect(textarea(page)).toHaveValue('Новое правило', { timeout: 10000 });
   await expect(peer.locator('.docnode input').first()).not.toBeChecked();
   await page.screenshot({ path: 'test-results/shared.png' });
+  await page.locator('.transform .add-documents').click();
+  await page.getByRole('dialog').getByText('Выбрать все').click();
+  await page.getByRole('dialog').getByText('Подключить · 2').click();
+  const inputs = (p) => p.locator('.transform .inrow');
+  await expect(inputs(peer)).toHaveCount(2);
+  await expect(peer.locator('.transform .inrow .react-flow__handle')).toHaveCount(2);
+  await inputs(peer).last().locator('.order-grip').press('Home');
+  await expect(inputs(page).first()).toContainText('Регламент.docx');
+  await expect(rows(page).locator('.clip')).toHaveText(reordered);
 });
 test('a teammate sees a node moving, an unfinished wire, and its cancellation', async ({
   page,

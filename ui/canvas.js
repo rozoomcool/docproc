@@ -1,6 +1,6 @@
 // Presentation data contains no viewport or drag state. A new snapshot can
 // change coordinates without invalidating the content of any card.
-import { heading, rules, graphIndex, ordered } from './model.js';
+import { heading, rules, graphIndex, ordered, documentMeta } from './model.js';
 
 export function sameFields(a, b) {
   return (
@@ -66,12 +66,21 @@ export function cardsFor(sheet, docs, template, peers, phases) {
   }
   function row(e) {
     const n = idx.nodes.get(e.source);
+    const doc = byDoc.get(n?.doc);
     const label = !n
       ? 'Вход недоступен'
       : n.kind === 'block'
-        ? heading(byDoc.get(n.doc)?.blocks[n.block])
-        : rules[n.rule];
-    return { id: e.id, source: e.source, rule: e.rule, section: e.section, label };
+        ? heading(doc?.blocks[n.block])
+        : n.kind === 'document'
+          ? doc?.name
+          : rules[n.rule];
+    const detail =
+      e.target === 'output'
+        ? null
+        : n?.kind === 'document'
+          ? 'Весь документ · блоков ' + doc?.blocks.length
+          : doc?.name || 'Результат преобразования';
+    return { id: e.id, source: e.source, rule: e.rule, section: e.section, label, detail };
   }
   function make({ x, y, ...n }) {
     const output = n.id === 'output';
@@ -80,7 +89,7 @@ export function cardsFor(sheet, docs, template, peers, phases) {
     const data = {
       n,
       inputs: inputs.map(row),
-      meta: doc?.blocks[n.block],
+      meta: n.kind === 'document' ? documentMeta(doc) : doc?.blocks[n.block],
       docName: doc?.name,
       mode: output ? sheet.mode : null,
       template: output ? template : null,

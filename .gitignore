@@ -1,0 +1,12 @@
+.venv*/
+.env*
+data/
+dist/
+build/
+*.spec
+*.pyc
+__pycache__/
+.pytest_cache/
+.DS_Store
+*.log
+node_modules/

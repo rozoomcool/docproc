@@ -1,0 +1,88 @@
+"""Build the portable Windows x64 release from macOS, Windows or Linux."""
+
+import argparse
+from hashlib import sha256
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+from urllib.request import urlretrieve
+from zipfile import ZipFile, ZIP_DEFLATED
+
+ROOT = Path(__file__).resolve().parents[1]
+URL = "https://www.python.org/ftp/python/3.13.17/python-3.13.17-embed-amd64.zip"
+SHA = "9e35319bffedab8b36ad44d8f377cb4f1733bcec257a0b6d04d94f01486ddb38"
+
+
+def build(folder):
+    folder.mkdir(exist_ok=True, parents=True)
+    embed = folder / "python.zip"
+    if not embed.exists():
+        urlretrieve(URL, embed)
+    if sha256(embed.read_bytes()).hexdigest() != SHA:
+        raise ValueError("Invalid Python runtime checksum")
+    runtime = folder / "runtime"
+    with ZipFile(embed) as archive:
+        archive.extractall(runtime)
+    (runtime / "python313._pth").write_text(
+        "python313.zip\n.\n..\npackages\nimport site\n", encoding="ascii"
+    )
+    if not (runtime / "packages" / "fastapi").exists():
+        subprocess.run(
+            [
+                sys.executable,
+                "-m",
+                "pip",
+                "install",
+                "--only-binary=:all:",
+                "--platform",
+                "win_amd64",
+                "--python-version",
+                "3.13",
+                "--implementation",
+                "cp",
+                "--abi",
+                "cp313",
+                "--target",
+                str(runtime / "packages"),
+                "--no-compile",
+                "-r",
+                str(ROOT / "requirements.txt"),
+                "colorama",
+            ],
+            check=True,
+        )
+    dst = ROOT / "dist" / "DocFlow-Windows-x64.zip"
+    dst.parent.mkdir(exist_ok=True)
+    with ZipFile(dst, "w", compression=ZIP_DEFLATED) as z:
+        for directory in (ROOT / "app", ROOT / "static", runtime):
+            for file in sorted(directory.rglob("*")):
+                if file.is_file() and not {"__pycache__", "bin", ".DS_Store"} & set(
+                    file.parts
+                ):
+                    z.write(
+                        file, "DocFlow/" + file.relative_to(directory.parent).as_posix()
+                    )
+        for name in ("run.py", "Start.cmd", "README.md", "requirements.txt"):
+            z.write(ROOT / name, "DocFlow/" + name)
+    with ZipFile(dst) as z:
+        assert z.testzip() is None
+        for item in [
+            "Start.cmd",
+            "runtime/python.exe",
+            "runtime/packages/lxml/etree.cp313-win_amd64.pyd",
+            "runtime/_sqlite3.pyd",
+            "runtime/packages/pydantic_core/_pydantic_core.cp313-win_amd64.pyd",
+            "app/main.py",
+            "static/index.html",
+        ]:
+            assert "DocFlow/" + item in z.namelist()
+    print(dst)
+
+
+if __name__ == "__main__":
+    cli = argparse.ArgumentParser()
+    cli.add_argument("--cache", type=Path)
+    args = cli.parse_args()
+    with tempfile.TemporaryDirectory() as temp:
+        build(args.cache or Path(temp))

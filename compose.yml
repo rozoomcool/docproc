@@ -1,0 +1,14 @@
+services:
+  docflow:
+    build: .
+    ports:
+      - "127.0.0.1:8731:8731"
+    volumes:
+      - docflow:/data
+    environment:
+      JOBS: "2"
+      KEEP_DAYS: "30"
+      AI_HOSTS: api.zukko.pro
+    restart: unless-stopped
+volumes:
+  docflow: {}

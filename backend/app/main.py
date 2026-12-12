@@ -16,7 +16,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import ai, build, graph
+from . import ai, build, graph, keybox
 from .word import Source
 from .workspace import Workspace, cloud
 
@@ -167,6 +167,7 @@ def config():
         url="" if server else settings.url,
         ai_host=host if server else "",
         no_thinking=settings.no_thinking,
+        container=os.getenv("DOCPROC_CONTAINER") == "1",
         days=DAYS,
         server=server,
         supabase=cloud(),
@@ -226,9 +227,14 @@ def remove(uid: str, user=Depends(owner)):
     return {}
 
 
+@app.post("/api/ai-key")
+def issue_key(user=Depends(workspace.principal)):
+    return keybox.issue(user)
+
+
 @app.post("/api/test")
 def test(cfg: ai.Settings | None = None, user=Depends(owner)):
-    active = ai.job_settings(cfg or ai.Settings())
+    active = ai.job_settings(cfg or ai.Settings(), user, "test")
     answer = ai.call(
         active, [{"role": "user", "content": "Ответь одним словом: готово"}]
     )
@@ -243,7 +249,7 @@ def test(cfg: ai.Settings | None = None, user=Depends(owner)):
 def models(cfg: ai.Settings, user=Depends(owner)):
     if ai.server_mode() and cfg.provider == "default":
         raise HTTPException(403, "Выберите серверное или личное подключение")
-    return ai.call(ai.job_settings(cfg))
+    return ai.call(ai.job_settings(cfg, user, "models"))
 
 
 def task(uid, req, refs, project=None):
@@ -324,7 +330,7 @@ def task(uid, req, refs, project=None):
 def run(
     body: graph.Start, x_project: str = Header(), user=Depends(workspace.principal)
 ):
-    body.ai = ai.job_settings(body.ai)
+    body.ai = ai.job_settings(body.ai, user, "run")
     with lock:
         state = workspace.read(x_project, user)
         if state.rev != body.rev:
@@ -363,7 +369,7 @@ def run(
 
 @app.post("/api/jobs")
 def submit(req: ai.Request, user=Depends(owner)):
-    req.ai = ai.job_settings(req.ai)
+    req.ai = ai.job_settings(req.ai, user, "jobs")
     with lock:
         docs = {
             x["id"]: x

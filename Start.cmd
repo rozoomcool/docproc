@@ -10,7 +10,7 @@ if exist "runtime\python.exe" (
 if not exist ".venv\Scripts\python.exe" (
   py -3 -m venv .venv || python -m venv .venv || goto failed
 )
-.venv\Scripts\python.exe -c "import uvicorn,fastapi,httpx,docx,multipart,websockets" 2>nul || .venv\Scripts\python.exe -m pip install -r requirements.txt || goto failed
+.venv\Scripts\python.exe -c "import uvicorn,fastapi,httpx,docx,multipart,websockets,nacl.public" 2>nul || .venv\Scripts\python.exe -m pip install -r requirements.txt || goto failed
 .venv\Scripts\python.exe run.py || goto failed
 exit /b
 :failed

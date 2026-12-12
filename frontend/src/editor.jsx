@@ -29,7 +29,20 @@ import {
   Trash2,
   Pencil,
 } from 'lucide-react';
-import { api, boot, sign, config, logout, notify, upload, save, download, useProject } from './live';
+import {
+  api,
+  aiSettingsForRequest,
+  boot,
+  sign,
+  config,
+  logout,
+  notify,
+  upload,
+  save,
+  download,
+  useProject,
+} from './live';
+import { deepseek, normalizeAI } from './ai';
 import { Dialog, EdgeEditor, Settings, Jobs, busy, useActionDialog } from './dialogs';
 import { useHandler } from './hooks';
 import { shareJobs } from './canvas';
@@ -729,18 +742,19 @@ function Editor({ project, user, back }) {
     try {
       saved = JSON.parse(localStorage.getItem(storageKey) || '{}') || {};
     } catch {}
-    const server = config.server && saved.provider !== 'personal';
-    return {
+    const server = config.server && !!config.ai_host && saved.provider !== 'personal';
+    const freshPersonal = config.server && !server && saved.provider !== 'personal';
+    return normalizeAI({
       provider: server ? 'server' : 'personal',
-      url: server ? '' : (saved.url ?? config.url),
-      model: saved.model ?? config.model,
+      url: server ? '' : freshPersonal ? deepseek[1] : (saved.url ?? config.url),
+      model: freshPersonal ? deepseek[2] : (saved.model ?? config.model),
       no_thinking: saved.no_thinking ?? config.no_thinking ?? true,
       key: server
         ? ''
         : localStorage.getItem(storageKey + '-key') ||
           (!config.server && (sessionStorage.aiKey || localStorage.aiKey)) ||
           '',
-    };
+    });
   });
   const teamAI = settings.provider === 'server';
   const [waiting, setWaiting] = useStored(pid + 'waiting', null);
@@ -997,12 +1011,16 @@ function Editor({ project, user, back }) {
     if (
       ai &&
       !teamAI &&
-      (!settings.url || !settings.model || (!settings.key && settings.url.includes('zukko.pro')))
+      (!settings.url ||
+        !settings.model ||
+        (!settings.key && (settings.url.includes('zukko.pro') || settings.url === deepseek[1])))
     )
       return modal('ai');
     const rev = await flush();
     async function start() {
-      await api('run', { sheet: sheet.id, rev, ...(ai ? { ai: settings } : {}) }, pid);
+      const request = { sheet: sheet.id, rev };
+      if (ai) request.ai = await aiSettingsForRequest(settings, 'run');
+      await api('run', request, pid);
       await refresh();
       modal('jobs');
     }

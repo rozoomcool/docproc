@@ -445,3 +445,65 @@ test('local editor retains its own AI settings', async ({ page }) => {
   await expect(page.getByLabel('Ключ доступа')).toBeVisible();
   await expect(page.getByLabel('Адрес службы ИИ')).toBeVisible();
 });
+
+test('DeepSeek on an HTTP LAN uses a fresh encrypted key for models, test and run', async ({
+  page,
+  baseURL,
+}) => {
+  const origin = 'http://docproc.test';
+  const secret = 'fake-personal-key-for-LAN';
+  const actions = [];
+  const recipients = new Set();
+  await page.route(origin + '/**', async (route) => {
+    const req = route.request();
+    const path = new URL(req.url()).pathname;
+    expect(req.postData() || '').not.toContain(secret);
+    if (['/api/models', '/api/test', '/api/run'].includes(path)) {
+      const body = req.postDataJSON();
+      const cfg = body.ai || body;
+      expect(cfg.key).toBeUndefined();
+      expect(cfg.provider).toBe('personal');
+      expect(cfg.url).toBe('https://api.deepseek.com/v1');
+      expect(cfg.model).toBe('deepseek-flash');
+      expect(cfg.key_box.ciphertext).toBeTruthy();
+      recipients.add(cfg.key_box.recipient);
+      actions.push(path);
+      return route.fulfill({
+        json:
+          path === '/api/models'
+            ? ['deepseek-flash', 'deepseek-v4-pro']
+            : path === '/api/test'
+              ? { answer: 'Готово' }
+              : { id: 'test' },
+      });
+    }
+    const url = req.url().replace(origin, baseURL);
+    const headers = { ...req.headers(), origin: baseURL, host: new URL(baseURL).host };
+    const response = await route.fetch({ url, headers });
+    await route.fulfill({ response });
+  });
+  await visit(page, 'Lan', origin + '/');
+  await page.getByText('Открыть пример', { exact: true }).click();
+  await expect(page.locator('.card.output')).toBeVisible();
+  expect(await page.evaluate(() => window.isSecureContext)).toBe(false);
+  await page.getByTitle('Настройки ИИ').click();
+  const dialog = page.getByRole('dialog');
+  await dialog.locator('select').first().selectOption({ label: 'DeepSeek' });
+  await expect(dialog.getByLabel('Модель', { exact: true })).toHaveValue('deepseek-flash');
+  await expect(dialog.getByText('Проверить подключение')).toBeDisabled();
+  await dialog.getByLabel('Ключ доступа').fill(secret);
+  await dialog.getByText('Список моделей').click();
+  await expect(dialog.getByLabel('Доступные модели')).toBeVisible();
+  await dialog.getByText('Проверить подключение').click();
+  await expect(dialog.getByText('Ответ модели · Готово')).toBeVisible();
+  await expect(dialog.getByRole('alert')).toHaveCount(0);
+  await dialog.getByRole('button', { name: 'Сохранить', exact: true }).click();
+  expect(await page.evaluate(() => JSON.stringify(localStorage))).not.toContain(secret);
+  await page.locator('.output .inrow button.clip').first().click();
+  await dialog.getByLabel('Правило', { exact: true }).selectOption('short');
+  await dialog.getByRole('button', { name: 'Сохранить', exact: true }).click();
+  await page.getByText('Сформировать документ', { exact: true }).click();
+  await page.getByRole('button', { name: 'Передать и запустить' }).click();
+  await expect.poll(() => actions).toEqual(['/api/models', '/api/test', '/api/run']);
+  expect(recipients.size).toBe(3);
+});

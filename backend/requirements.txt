@@ -5,3 +5,4 @@ python-multipart==0.0.29
 python-docx==1.2.0
 lxml==6.2.1
 websockets==17.4
+PyNaCl==1.6.2

@@ -8,6 +8,8 @@ from urllib.parse import urlsplit
 import httpx
 from pydantic import BaseModel, Field, PrivateAttr, SecretStr
 
+from .keybox import EncryptedKey
+
 DEFAULT_URL = os.environ.get("AI_URL", "https://api.zukko.pro/v1")
 DEFAULT_MODEL = os.environ.get("AI_MODEL", "deepseek-v4.1-flash-1017")
 RULES = {
@@ -31,6 +33,7 @@ class Settings(BaseModel):
     url: str = DEFAULT_URL
     model: str = DEFAULT_MODEL
     key: SecretStr = SecretStr("")
+    key_box: EncryptedKey | None = Field(default=None, exclude=True, repr=False)
     no_thinking: bool = True
     provider: Literal["default", "server", "personal"] = "default"
     _notice: str = PrivateAttr(default="")
@@ -52,7 +55,16 @@ def server_settings():
     )
 
 
-def job_settings(settings):
+def job_settings(settings, user=None, action=None):
+    if settings.key_box is not None:
+        if not user or not action or settings.provider != "personal" or settings.key:
+            raise ValueError("Проверьте параметры личного подключения ИИ.")
+        return settings.model_copy(
+            update={
+                "key": settings.key_box.open(user, action, settings.url),
+                "key_box": None,
+            }
+        )
     if not server_mode() or settings.provider == "personal":
         return settings
     active = server_settings()
@@ -88,6 +100,15 @@ class Request(BaseModel):
 PRESETS = {"api.openai.com", "api.deepseek.com", "openrouter.ai", "api.zukko.pro"}
 
 
+def docker_ollama(address):
+    return (
+        os.getenv("DOCPROC_CONTAINER") == "1"
+        and address.hostname == "host.docker.internal"
+        and address.port == 11434
+        and address.path.rstrip("/") == "/v1"
+    )
+
+
 def endpoint(cfg):
     raw = cfg.url.strip().rstrip("/").removesuffix("/chat/completions")
     try:
@@ -97,13 +118,19 @@ def endpoint(cfg):
         raise ValueError("Проверьте адрес службы ИИ и номер порта") from None
     if (
         not u.hostname
-        or u.username
-        or u.password
+        or u.username is not None
+        or u.password is not None
         or u.query
         or u.fragment
         or u.scheme not in ("https", "http")
     ):
         raise ValueError("Проверьте адрес службы ИИ")
+    # Upgrade legacy DeepSeek URLs before sending any credentials. No redirects.
+    if u.hostname == "api.deepseek.com":
+        if u.port not in (None, 443) and not (u.scheme == "http" and u.port == 80):
+            raise ValueError("Для DeepSeek используйте https://api.deepseek.com")
+        u = u._replace(scheme="https", netloc="api.deepseek.com")
+        raw = u.geturl()
     if server_mode():
         hosts = {
             h.strip().lower() for h in os.getenv("AI_HOSTS", "").split(",") if h.strip()
@@ -121,7 +148,11 @@ def endpoint(cfg):
                 )
         elif cfg.url != default or (hosts and u.hostname not in hosts):
             raise ValueError("Сервер не разрешает этот адрес службы ИИ")
-    if u.scheme == "http" and u.hostname not in ("localhost", "127.0.0.1", "::1"):
+    if (
+        u.scheme == "http"
+        and u.hostname not in ("localhost", "127.0.0.1", "::1")
+        and not docker_ollama(u)
+    ):
         raise ValueError("Для удалённой службы ИИ требуется HTTPS")
     return raw
 
@@ -129,11 +160,18 @@ def endpoint(cfg):
 def call(cfg, messages=None):
     base = endpoint(cfg)
     headers = {}
-    if cfg.key.get_secret_value().strip():
-        headers["Authorization"] = "Bearer " + cfg.key.get_secret_value().strip()
+    key = re.sub(r"^Bearer\s+", "", cfg.key.get_secret_value().strip(), flags=re.I)
+    if not key and urlsplit(base).hostname == "api.deepseek.com":
+        raise ValueError("Введите ключ API DeepSeek.")
+    if key:
+        if not key.isascii() or not key.isprintable():
+            raise ValueError(
+                "Проверьте ключ ИИ. Скопируйте его без кавычек и переносов строки."
+            )
+        headers["Authorization"] = "Bearer " + key
     body = {"model": cfg.model, "messages": messages, "stream": False}
     address = urlsplit(base)
-    ollama = (
+    ollama = docker_ollama(address) or (
         address.hostname in ("127.0.0.1", "localhost", "::1") and address.port == 11434
     )
     if ollama:
@@ -181,10 +219,24 @@ def call(cfg, messages=None):
                         r = client.post(
                             base + "/chat/completions", headers=headers, json=body
                         )
-                if r.status_code in (401, 403):
-                    raise ValueError("ИИ отклонил ключ или доступ к модели")
+                if r.status_code == 401:
+                    raise ValueError(
+                        "Служба ИИ отклонила ключ API (401). Проверьте ключ и выбранную службу."
+                    )
+                if r.status_code == 402:
+                    raise ValueError(
+                        "Недостаточно средств на балансе API (402). Проверьте баланс у поставщика ИИ."
+                    )
+                if r.status_code == 403:
+                    raise ValueError(
+                        "Служба ИИ запретила доступ (403). Проверьте права на модель."
+                    )
                 if r.status_code == 404:
                     raise ValueError("Адрес службы ИИ или модель не найдены")
+                if r.status_code == 429 and attempt == 2:
+                    raise ValueError(
+                        "Служба ИИ ограничила частоту запросов (429). Повторите позже."
+                    )
                 if r.status_code >= 500 or r.status_code in (408, 429):
                     raise httpx.TransportError("busy")
                 if not r.is_success:

@@ -4,6 +4,7 @@ import { id } from './model';
 import { shareProject, sameFields } from './canvas';
 import { peerStream } from './hooks';
 import { inspect } from './local';
+import { normalizeAI, protectKey } from './ai';
 
 export let config, cloud;
 const workspace = (localStorage.workspace ||= id() + id());
@@ -11,6 +12,17 @@ const client = id();
 let bearer = '';
 export const notify = (message) =>
   window.dispatchEvent(new CustomEvent('notice', { detail: String(message?.message || message) }));
+export async function aiSettingsForRequest(settings, action) {
+  const cfg = normalizeAI(settings);
+  if (cfg.provider !== 'personal' || !cfg.key || !config.server || window.isSecureContext) return cfg;
+  const { recipient } = await api('ai-key', {});
+  try {
+    return protectKey(cfg, action, recipient);
+  } catch {
+    throw Error('Не удалось зашифровать ключ ИИ. Обновите страницу и повторите запрос.');
+  }
+}
+
 export async function api(route, body, pid, method) {
   const form = body instanceof FormData;
   let resp;

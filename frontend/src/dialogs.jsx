@@ -12,7 +12,8 @@ import {
   Table2,
   Image,
 } from 'lucide-react';
-import { api, config, download, notify } from './live';
+import { api, aiSettingsForRequest, config, download, notify } from './live';
+import { deepseek, normalizeAI } from './ai';
 import {
   rules,
   heading,
@@ -408,7 +409,7 @@ export function EdgeEditor({ sheet, docs, template, edge, update, close, graph }
 const presets = [
   ['Ollama на этом компьютере', 'http://127.0.0.1:11434/v1', 'qwen3:8b'],
   ['OpenAI', 'https://api.openai.com/v1'],
-  ['DeepSeek', 'https://api.deepseek.com/v1'],
+  deepseek,
   ['OpenRouter', 'https://openrouter.ai/api/v1'],
   ['Zukko', 'https://api.zukko.pro/v1'],
 ];
@@ -423,11 +424,20 @@ export function Settings({ settings, save, close, storageKey }) {
     [ok, check] = useState(null),
     [busy, loading] = useState(false);
   const server = cfg.provider === 'server',
-    choices = config.server ? presets.slice(1) : presets;
+    choices = config.server
+      ? presets.slice(1)
+      : config.container
+        ? [
+            ['Ollama на компьютере с Docker', 'http://host.docker.internal:11434/v1', 'qwen3:8b'],
+            ...presets.slice(1),
+          ]
+        : presets;
   const [choice, choose] = useState(
     server ? 'server' : choices.find((p) => p[1] === cfg.url)?.[1] || 'custom',
   );
-  const valid = !!(server ? config.ai_host : cfg.url.trim());
+  const normalized = normalizeAI(cfg);
+  const isDeepSeek = !server && normalized.url === deepseek[1];
+  const valid = !!(server ? config.ai_host : normalized.url) && (!isDeepSeek || !!cfg.key.trim());
   function patch(v) {
     set((prev) => ({ ...prev, ...v }));
     check(null);
@@ -457,7 +467,8 @@ export function Settings({ settings, save, close, storageKey }) {
     warn('');
     check(null);
     try {
-      const result = await api(list ? 'models' : 'test', cfg);
+      const action = list ? 'models' : 'test';
+      const result = await api(action, await aiSettingsForRequest(cfg, action));
       if (list) {
         setModels(result);
         if (result.length && !result.includes(cfg.model)) set((prev) => ({ ...prev, model: result[0] }));
@@ -484,7 +495,7 @@ export function Settings({ settings, save, close, storageKey }) {
     }
   }
   function apply() {
-    const { key, ...data } = cfg;
+    const { key, ...data } = normalized;
     localStorage.setItem(
       storageKey,
       JSON.stringify({ ...data, url: data.url.trim(), model: data.model.trim() }),
@@ -505,7 +516,9 @@ export function Settings({ settings, save, close, storageKey }) {
           Подключение
           <select value={choice} onChange={(e) => switchService(e.target.value)}>
             {config.server && (
-              <option value="server">Сервер команды · {config.ai_host || 'не настроен'}</option>
+              <option value="server" disabled={!config.ai_host}>
+                Сервер команды · {config.ai_host || 'не настроен'}
+              </option>
             )}
             {choices.map(([name, url]) => (
               <option key={url} value={url}>
@@ -545,7 +558,7 @@ export function Settings({ settings, save, close, storageKey }) {
                 type="password"
                 autoComplete="off"
                 value={cfg.key}
-                placeholder="Если требуется"
+                placeholder={isDeepSeek ? 'Ключ API DeepSeek' : 'Если требуется'}
                 onChange={(e) => {
                   setModels([]);
                   patch({ key: e.target.value });
@@ -556,9 +569,11 @@ export function Settings({ settings, save, close, storageKey }) {
               <input type="checkbox" checked={remember} onChange={(e) => keep(e.target.checked)} />{' '}
               Запомнить ключ в этом браузере
             </label>
+            {isDeepSeek && !cfg.key.trim() && <small>Введите ключ API DeepSeek для подключения.</small>}
             {config.server && !window.isSecureContext && (
-              <small className="warn">
-                Соединение с приложением по HTTP. Для передачи личного ключа используйте HTTPS.
+              <small>
+                Ключ шифруется перед отправкой на сервер команды. Страница открыта по HTTP, используйте
+                только доверенную сеть.
               </small>
             )}
           </>

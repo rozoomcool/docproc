@@ -1,0 +1,95 @@
+{
+  "version": 2,
+  "name": "Четыре варианта переноса",
+  "count": 1,
+  "sources": [
+    "03_Отчёты_900.docx"
+  ],
+  "mode": "new",
+  "x": 480,
+  "y": 45,
+  "nodes": [
+    {
+      "id": "485553b61cc8eba5665e90a49dce0372",
+      "kind": "block",
+      "x": 40,
+      "y": 40,
+      "tables": true,
+      "figures": true,
+      "source": 1,
+      "index": 0,
+      "number": "",
+      "title": "О001-01  Итоги филиала «Ясная роща»"
+    },
+    {
+      "id": "ccfbbd65f6ee8715ca357f9dd5d2cf62",
+      "kind": "block",
+      "x": 40,
+      "y": 259,
+      "tables": true,
+      "figures": false,
+      "source": 1,
+      "index": 9,
+      "number": "",
+      "title": "О002-01  Итоги филиала «Ясная долина»"
+    },
+    {
+      "id": "434e6db33354948bddc70bcbb0c65259",
+      "kind": "block",
+      "x": 40,
+      "y": 478,
+      "tables": false,
+      "figures": true,
+      "source": 1,
+      "index": 18,
+      "number": "",
+      "title": "О003-01  Итоги филиала «Ясная заводь»"
+    },
+    {
+      "id": "41c6cb1fefbd9d6b1871b3bc7716d59b",
+      "kind": "block",
+      "x": 40,
+      "y": 697,
+      "tables": false,
+      "figures": false,
+      "source": 1,
+      "index": 891,
+      "number": "",
+      "title": "О100-01  Итоги филиала «Светлая слобода»"
+    }
+  ],
+  "edges": [
+    {
+      "id": "96f57183e24b8aaa36bf6bfa547582b5",
+      "source": "485553b61cc8eba5665e90a49dce0372",
+      "target": "output",
+      "section": null,
+      "rule": "direct",
+      "instruction": ""
+    },
+    {
+      "id": "a6af8477395fe34135f7a84f1cb8bd99",
+      "source": "ccfbbd65f6ee8715ca357f9dd5d2cf62",
+      "target": "output",
+      "section": null,
+      "rule": "direct",
+      "instruction": ""
+    },
+    {
+      "id": "dd30959879490bfedeb6eaa0a93bc22b",
+      "source": "434e6db33354948bddc70bcbb0c65259",
+      "target": "output",
+      "section": null,
+      "rule": "direct",
+      "instruction": ""
+    },
+    {
+      "id": "405f89519b886d3ac38ef241117c9215",
+      "source": "41c6cb1fefbd9d6b1871b3bc7716d59b",
+      "target": "output",
+      "section": null,
+      "rule": "direct",
+      "instruction": ""
+    }
+  ]
+}

@@ -1,0 +1,246 @@
+{
+  "version": 2,
+  "name": "План первого филиала",
+  "count": 3,
+  "sources": [
+    "01_Паспорта_1600.docx",
+    "02_Регламенты_1400.docx",
+    "03_Отчёты_900.docx"
+  ],
+  "template": "05_План_1000.docx",
+  "mode": "template",
+  "x": 480,
+  "y": 45,
+  "nodes": [
+    {
+      "id": "062ab5da8a58132422c85a9bd0638f8d",
+      "kind": "block",
+      "x": 40,
+      "y": 40,
+      "tables": true,
+      "figures": true,
+      "source": 1,
+      "index": 0,
+      "number": "",
+      "title": "П001-01  Библиотека «Ясная роща»"
+    },
+    {
+      "id": "4aa1e0dc2672ab8814cdec7fbfa6e301",
+      "kind": "block",
+      "x": 40,
+      "y": 259,
+      "tables": true,
+      "figures": true,
+      "source": 1,
+      "index": 1,
+      "number": "",
+      "title": "П001-02  Часы работы"
+    },
+    {
+      "id": "fd773eb2e5ec6f0ea82eeb474a28dfcb",
+      "kind": "block",
+      "x": 40,
+      "y": 478,
+      "tables": true,
+      "figures": true,
+      "source": 2,
+      "index": 0,
+      "number": "",
+      "title": "Р001-01  Открытие филиала «Ясная роща»"
+    },
+    {
+      "id": "88030dadca73f5d712b6009980f3c035",
+      "kind": "block",
+      "x": 40,
+      "y": 697,
+      "tables": true,
+      "figures": true,
+      "source": 1,
+      "index": 4,
+      "number": "",
+      "title": "П001-05  Основной фонд"
+    },
+    {
+      "id": "071ca853ff73923cea85c025d2a2ac8a",
+      "kind": "block",
+      "x": 40,
+      "y": 916,
+      "tables": true,
+      "figures": true,
+      "source": 1,
+      "index": 7,
+      "number": "",
+      "title": "П001-08  Срок возврата"
+    },
+    {
+      "id": "3a68db63ae4ed92c93f34ab3db2f4775",
+      "kind": "block",
+      "x": 40,
+      "y": 1135,
+      "tables": true,
+      "figures": true,
+      "source": 2,
+      "index": 5,
+      "number": "",
+      "title": "Р001-06  Выдача на дом"
+    },
+    {
+      "id": "d83920e1e523d8a125eb71586bf862ae",
+      "kind": "block",
+      "x": 40,
+      "y": 1354,
+      "tables": true,
+      "figures": true,
+      "source": 3,
+      "index": 0,
+      "number": "",
+      "title": "О001-01  Итоги филиала «Ясная роща»"
+    },
+    {
+      "id": "5a7f80cafe36b5e4e223249655bc50e7",
+      "kind": "block",
+      "x": 40,
+      "y": 1573,
+      "tables": true,
+      "figures": true,
+      "source": 3,
+      "index": 7,
+      "number": "",
+      "title": "О001-08  Сверка с журналом"
+    },
+    {
+      "id": "ce558cee83361d0ab795f44efc6b78ad",
+      "kind": "block",
+      "x": 40,
+      "y": 1792,
+      "tables": true,
+      "figures": true,
+      "source": 3,
+      "index": 8,
+      "number": "",
+      "title": "О001-09  Контрольная дата"
+    }
+  ],
+  "edges": [
+    {
+      "id": "0d34b6ef8839870427450eeeb33fff13",
+      "source": "062ab5da8a58132422c85a9bd0638f8d",
+      "target": "output",
+      "section": {
+        "index": 0,
+        "number": "",
+        "title": "Ф001  План филиала «Ясная роща»"
+      },
+      "rule": "direct",
+      "instruction": ""
+    },
+    {
+      "id": "b94b5d5e87dd3eb59add6bfb834d78b3",
+      "source": "4aa1e0dc2672ab8814cdec7fbfa6e301",
+      "target": "output",
+      "section": {
+        "index": 1,
+        "number": "",
+        "title": "Ф001  График работы"
+      },
+      "rule": "direct",
+      "instruction": ""
+    },
+    {
+      "id": "502cf7d5745b73a1a0381ffb46ffad1d",
+      "source": "fd773eb2e5ec6f0ea82eeb474a28dfcb",
+      "target": "output",
+      "section": {
+        "index": 1,
+        "number": "",
+        "title": "Ф001  График работы"
+      },
+      "rule": "direct",
+      "instruction": ""
+    },
+    {
+      "id": "6863162f7c47876fcd085b85b3d135ea",
+      "source": "88030dadca73f5d712b6009980f3c035",
+      "target": "output",
+      "section": {
+        "index": 2,
+        "number": "",
+        "title": "Ф001  Фонд и подборки"
+      },
+      "rule": "direct",
+      "instruction": ""
+    },
+    {
+      "id": "d11dba42ff501b9e1f7a722191029b44",
+      "source": "071ca853ff73923cea85c025d2a2ac8a",
+      "target": "output",
+      "section": {
+        "index": 3,
+        "number": "",
+        "title": "Ф001  Выдача и продление"
+      },
+      "rule": "direct",
+      "instruction": ""
+    },
+    {
+      "id": "d9542ddcb0a06c56a8dd810c878812c8",
+      "source": "3a68db63ae4ed92c93f34ab3db2f4775",
+      "target": "output",
+      "section": {
+        "index": 3,
+        "number": "",
+        "title": "Ф001  Выдача и продление"
+      },
+      "rule": "direct",
+      "instruction": ""
+    },
+    {
+      "id": "44b4347a941a87815639e44e62729e02",
+      "source": "d83920e1e523d8a125eb71586bf862ae",
+      "target": "output",
+      "section": {
+        "index": 7,
+        "number": "",
+        "title": "Ф001  Итоги за ноябрь"
+      },
+      "rule": "direct",
+      "instruction": ""
+    },
+    {
+      "id": "a732408e99e6725cab0eea197027a8a3",
+      "source": "5a7f80cafe36b5e4e223249655bc50e7",
+      "target": "output",
+      "section": {
+        "index": 8,
+        "number": "",
+        "title": "Ф001  Проверка данных"
+      },
+      "rule": "direct",
+      "instruction": ""
+    },
+    {
+      "id": "776da1a8508733f1ef2a5195991cd6ca",
+      "source": "ce558cee83361d0ab795f44efc6b78ad",
+      "target": "output",
+      "section": {
+        "index": 9,
+        "number": "",
+        "title": "Ф001  Ответственные"
+      },
+      "rule": "direct",
+      "instruction": ""
+    },
+    {
+      "id": "b90f0dc05599ac88eddd66215f2da6c3",
+      "source": "ce558cee83361d0ab795f44efc6b78ad",
+      "target": "output",
+      "section": {
+        "index": 8,
+        "number": "",
+        "title": "Ф001  Проверка данных"
+      },
+      "rule": "direct",
+      "instruction": ""
+    }
+  ]
+}

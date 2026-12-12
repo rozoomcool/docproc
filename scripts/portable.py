@@ -76,6 +76,7 @@ def build(folder):
             "README.md",
             "REPORT.md",
             "AUDIT.md",
+            "RECHECK.md",
             "backend/__init__.py",
             "backend/supabase/setup.sql",
             "backend/requirements.txt",

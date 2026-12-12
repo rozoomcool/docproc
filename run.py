@@ -1,9 +1,12 @@
 """Launcher for desktop and Linux. A desktop session may receive a key once via stdin."""
 
 import argparse
+from contextlib import ExitStack
 import getpass
+from ipaddress import IPv4Address, IPv4Interface
 import os
 import secrets
+import socket
 import subprocess
 import sys
 import threading
@@ -13,31 +16,62 @@ import uvicorn
 from starlette.responses import JSONResponse
 
 
+def restrict_network(app, network):
+    async def local_app(scope, receive, send):
+        if scope["type"] in ("http", "websocket"):
+            ip = IPv4Address(scope["client"][0])
+            if not ip.is_loopback and ip not in network:
+                if scope["type"] == "websocket":
+                    await send({"type": "websocket.close", "code": 1008})
+                else:
+                    await JSONResponse(
+                        {"detail": "Доступ только из локальной сети"}, 403
+                    )(scope, receive, send)
+                return
+        await app(scope, receive, send)
+
+    return local_app
+
+
 def serve():
     cli = argparse.ArgumentParser(description="Связка — конструктор документов")
     cli.add_argument("--host", default=os.getenv("HOST", "127.0.0.1"))
     cli.add_argument("--port", default=int(os.getenv("PORT", "8731")), type=int)
     cli.add_argument("--server", action="store_true")
+    cli.add_argument(
+        "--lan",
+        type=IPv4Interface,
+        help="Адрес и маска локальной сети, например 192.168.1.5/24",
+    )
     cli.add_argument("--no-browser", action="store_true")
-    cli.add_argument("--demo", action="store_true", help="Open the sample project")
+    cli.add_argument("--demo", action="store_true", help="Открыть учебный проект")
     cli.add_argument(
         "--session-key",
         action="store_true",
-        help="Prompt for a key without echo, once on loopback",
+        help="Однократно запросить скрытый ключ для локального запуска",
     )
     args = cli.parse_args()
+    if args.lan:
+        if (
+            not args.lan.network.is_private
+            or args.lan.ip.is_loopback
+            or args.lan.ip.is_unspecified
+        ):
+            cli.error("Укажите частный адрес локальной сети с маской")
+        args.host = "127.0.0.1"
+        args.server = True
     if args.server or args.host not in ("localhost", "127.0.0.1"):
         os.environ["SERVER"] = "1"
     if args.session_key and (args.no_browser or os.getenv("SERVER") == "1"):
-        cli.error("--session-key requires a local browser")
+        cli.error("Для --session-key требуется локальный браузер")
     from app.main import app
 
-    link = f"http://127.0.0.1:{args.port}"
-    print("DocFlow " + link, flush=True)
+    link = f"http://{args.host}:{args.port}"
+    print("Связка " + link, flush=True)
     if args.demo:
         link += "/?demo=1"
     if args.session_key:
-        secret = [getpass.getpass()]
+        secret = [getpass.getpass("Ключ службы ИИ — ")]
         nonce = secrets.token_urlsafe(36)
         deadline = time.monotonic() + 90
         link += "#connect=" + nonce
@@ -58,7 +92,7 @@ def serve():
                 and time.monotonic() < deadline
                 and secret
             ):
-                print("Local session initialized", flush=True)
+                print("Локальный сеанс готов", flush=True)
                 return JSONResponse(
                     {"key": secret.pop()}, headers={"Cache-Control": "no-store"}
                 )
@@ -66,7 +100,12 @@ def serve():
 
     server = uvicorn.Server(
         uvicorn.Config(
-            app, host=args.host, port=args.port, access_log=False, log_level="warning"
+            restrict_network(app, args.lan.network) if args.lan else app,
+            host=args.host,
+            port=args.port,
+            access_log=False,
+            log_level="warning",
+            proxy_headers=not args.lan,
         )
     )
     if not args.no_browser and os.getenv("SERVER") != "1":
@@ -82,7 +121,16 @@ def serve():
                 time.sleep(0.1)
 
         threading.Thread(target=launch, daemon=True).start()
-    server.run()
+    if args.lan:
+        with ExitStack() as stack:
+            sockets = [
+                stack.enter_context(socket.create_server((host, args.port)))
+                for host in (args.host, str(args.lan.ip))
+            ]
+            print(f"Адрес для команды http://{args.lan.ip}:{args.port}", flush=True)
+            server.run(sockets=sockets)
+    else:
+        server.run()
 
 
 if __name__ == "__main__":

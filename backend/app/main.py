@@ -336,12 +336,7 @@ def run(
         }
         state.check(files)
         plan = graph.Plan(state, body, files)
-        sheet = next(s for s in state.sheets if s.id == body.sheet)
-        base = (
-            files[plan.template]["name"][:-5]
-            if plan.template
-            else re.sub(r'[\\/:*?"<>|\x00-\x1f]', "_", sheet.name)
-        )
+        base = files[plan.template]["name"][:-5]
         uid = uuid4().hex
         sql(
             """insert into jobs(id,owner,name,created,state,step,done,total,links,warnings,sheet,rev,nodes)
@@ -350,7 +345,7 @@ def run(
             project_owner,
             base + "_итог.docx",
             time.time(),
-            len(plan.routes),
+            plan.links,
             body.sheet,
             str(body.rev),
             json.dumps(plan.statuses),

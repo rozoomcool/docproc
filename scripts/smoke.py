@@ -45,11 +45,19 @@ def smoke(data):
             .raise_for_status()
             .json()
         )
+        template = src.parent / "Руководство.docx"
+        target = (
+            c.post("docs", files={"file": (template.name, template.read_bytes())})
+            .raise_for_status()
+            .json()
+        )
         graph = {
+            "mode": "template",
+            "template": target["id"],
             "id": "s",
             "name": "Регламент",
             "nodes": [{"id": "a", "kind": "block", "doc": source["id"], "block": 1}],
-            "edges": [{"id": "link", "source": "a", "target": "output"}],
+            "edges": [{"id": "link", "source": "a", "target": "output", "section": 0}],
         }
         revision = (
             c.put("projects/" + pid, json={"docs": [source["id"]], "sheets": [graph]})
@@ -64,7 +72,9 @@ def smoke(data):
             time.sleep(0.05)
         assert row["state"] == "done", row
         doc = Document(BytesIO(c.get("jobs/" + job["id"]).raise_for_status().content))
-        assert len(doc.inline_shapes) == 1 and "Убедитесь" in doc.paragraphs[0].text
+        assert len(doc.inline_shapes) == 1 and any(
+            "Убедитесь" in p.text for p in doc.paragraphs
+        )
         print(
             "HTTP login, project, source, graph, job, download and image OK",
             sys.platform,

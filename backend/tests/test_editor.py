@@ -87,7 +87,7 @@ def test_graph(client, monkeypatch):
         dict(id="3", source="x", target="y"),
         dict(id="4", source="y", target="output", section=0),
     ]
-    sheet = dict(id="s", name="Проверка", nodes=nodes, edges=edges)
+    sheet = dict(id="s", name="Проверка", template=t, nodes=nodes, edges=edges)
     url = "/api/projects/" + pid
     state = result(c.get(url))
     state.update(docs=[a, b], sheets=[sheet, {"id": "other", "name": "Другой"}])
@@ -118,7 +118,7 @@ def test_graph(client, monkeypatch):
         "custom "
     )
     assert len(out.inline_shapes) == len(out.tables) == 1
-    assert out.paragraphs[0].text.startswith("Убедитесь")
+    assert out.paragraphs[1].text == "Введение"
     assert any(p.text.startswith("short custom ") for p in out.paragraphs)
     sheet.update(mode="template", template=t)
     edges[0]["figures"] = False
@@ -127,8 +127,30 @@ def test_graph(client, monkeypatch):
     text = " ".join(p.text for p in out.paragraphs)
     assert text.index("short custom") < text.index("Убедитесь")
     assert "Рисунок 1 –" not in text
+    sheet["manual_order"] = True
+    assert result(c.get(url))["sheets"][0]["manual_order"] is False
+    text = " ".join(p.text for p in run().paragraphs)
+    assert text.index("Убедитесь") < text.index("short custom")
+    assert result(c.get(url))["sheets"][0]["manual_order"] is True
+    edges[0], edges[3] = edges[3], edges[0]
+    text = " ".join(p.text for p in run().paragraphs)
+    assert text.index("short custom") < text.index("Убедитесь")
     edges.append(dict(id="5", source="y", target="x"))
     assert c.put(url, json=state).status_code == 400
+
+
+def test_template_required_before_adding_nodes(client):
+    pid, _ = create(client)
+    url = "/api/projects/" + pid
+    state = result(client.get(url))
+    sheet = dict(id="s", name="Сборка", mode="template", manual_order=True)
+    state["sheets"] = [sheet]
+    state.update(rev=result(client.put(url, json=state))["rev"])
+    sheet["nodes"] = [dict(id="mix", kind="transform")]
+    response = client.put(url, json=state)
+    assert response.status_code == 400
+    assert "итоговый DOCX" in response.text
+    assert not result(client.get(url))["sheets"][0]["nodes"]
 
 
 def test_server_login(client, monkeypatch):
@@ -176,6 +198,9 @@ def test_delete_and_unauthorized_websocket(client):
             dict(
                 id="s",
                 name="Проверка",
+                template=result(
+                    c.post("/api/docs", files={"file": (T.name, T.read_bytes())})
+                )["id"],
                 nodes=[dict(id="n", kind="block", doc=doc["id"])],
                 edges=[dict(id="e", source="n", target="output")],
             )
@@ -239,7 +264,7 @@ def test_snapshot_survives_file_removal(client, monkeypatch):
     def model(*args):
         started.set()
         release.wait(5)
-        return "Ответ"
+        return "Сборка из файлов DOCX."
 
     monkeypatch.setattr(ai, "call", model)
     pid, _ = create(client)
@@ -251,8 +276,20 @@ def test_snapshot_survives_file_removal(client, monkeypatch):
             dict(
                 id="s",
                 name="Снимок",
+                template=result(
+                    client.post("/api/docs", files={"file": (T.name, T.read_bytes())})
+                )["id"],
                 nodes=[dict(id="n", kind="block", doc=doc["id"])],
-                edges=[dict(id="e", source="n", target="output", rule="short")],
+                edges=[
+                    dict(
+                        id="e",
+                        source="n",
+                        target="output",
+                        section=0,
+                        rule="custom",
+                        instruction="Изложи кратко",
+                    )
+                ],
             )
         ],
     )
@@ -274,7 +311,7 @@ def test_snapshot_survives_file_removal(client, monkeypatch):
         time.sleep(0.02)
     assert row["state"] == "done"
     doc = Document(BytesIO(client.get("/api/jobs/" + job["id"]).content))
-    assert doc.paragraphs[0].text == "Ответ"
+    assert "Сборка из файлов DOCX." in [p.text for p in doc.paragraphs]
     assert b"never-persist-this-value" not in (main.DATA / "app.sqlite").read_bytes()
 
 
@@ -297,15 +334,23 @@ def test_multi_input_transform_and_filter(client, monkeypatch):
     edges = [
         dict(id="1", source="m", target="mix", figures=False),
         dict(id="2", source="n", target="mix"),
-        dict(id="3", source="mix", target="output"),
-        dict(id="4", source="m", target="output"),
+        dict(id="3", source="mix", target="output", section=0),
+        dict(id="4", source="m", target="output", section=1),
     ]
     rev = result(
         c.put(
             "/api/projects/" + pid,
             json={
                 "docs": [a, b],
-                "sheets": [dict(id="s", name="Общий", nodes=nodes, edges=edges)],
+                "sheets": [
+                    dict(
+                        id="s",
+                        name="Общий",
+                        template=upload(T),
+                        nodes=nodes,
+                        edges=edges,
+                    )
+                ],
             },
         )
     )["rev"]
@@ -360,6 +405,7 @@ def test_document_inputs_merge_in_list_order_and_validate(tmp_path, monkeypatch)
             d.add_paragraph(f"Текст {name}{n}")
         paths[name] = tmp_path / f"{name}.docx"
         d.save(paths[name])
+    paths["t"] = T
     state = State.model_validate(
         {
             "docs": ["a", "b"],
@@ -367,6 +413,7 @@ def test_document_inputs_merge_in_list_order_and_validate(tmp_path, monkeypatch)
                 {
                     "id": "s",
                     "name": "Сводка",
+                    "template": "t",
                     "nodes": [
                         {"id": "a1", "kind": "document", "doc": "a"},
                         {"id": "b1", "kind": "document", "doc": "b"},
@@ -375,7 +422,7 @@ def test_document_inputs_merge_in_list_order_and_validate(tmp_path, monkeypatch)
                     "edges": [
                         {"id": "1", "source": "b1", "target": "mix"},
                         {"id": "2", "source": "a1", "target": "mix"},
-                        {"id": "3", "source": "mix", "target": "output"},
+                        {"id": "3", "source": "mix", "target": "output", "section": 0},
                     ],
                 }
             ],
@@ -393,10 +440,10 @@ def test_document_inputs_merge_in_list_order_and_validate(tmp_path, monkeypatch)
     start = Start(sheet="s", rev=0)
     plan = Plan(state, start, files)
     output = tmp_path / "out.docx"
-    assert plan.refs == {"a", "b"}
+    assert plan.refs == {"a", "b", "t"}
     assert not plan.run(paths.__getitem__, output, lambda *args: None)
     assert calls == [("merge", "Текст b1\n\nТекст b2\n\nТекст a1\n\nТекст a2")]
-    assert [p.text for p in Document(output).paragraphs] == ["Сводка готова"]
+    assert [p.text for p in Document(output).paragraphs][2] == "Сводка готова"
     files["a"]["blocks"] = 0
     with pytest.raises(ValueError, match="не содержит блоков"):
         state.check(files)
@@ -483,9 +530,14 @@ def test_server_only_ai_and_isolated_teams(client, monkeypatch):
     )
     sheet = dict(
         id="graph",
+        template=result(
+            client.post(
+                "/api/docs", files={"file": (T.name, T.read_bytes())}, headers=first
+            )
+        )["id"],
         name="Проверка",
         nodes=[dict(id="a", kind="block", doc=doc["id"], block=1)],
-        edges=[dict(id="edge", source="a", target="output", rule="short")],
+        edges=[dict(id="edge", source="a", target="output", section=0, rule="short")],
     )
     rev = result(
         client.put(

@@ -305,14 +305,13 @@ class Workspace:
                 row = self.project(pid, user)
                 if row["rev"] != state.rev:
                     raise HTTPException(409, "Схема изменилась")
-                state.check(
-                    {
-                        r["id"]: r
-                        for r in sql(
-                            "select id,blocks from files where owner=?", "p:" + pid
-                        )
-                    }
-                )
+                files = {
+                    r["id"]: r
+                    for r in sql(
+                        "select id,blocks from files where owner=?", "p:" + pid
+                    )
+                }
+                state.check(files, previous_body=row["body"])
                 return self.store(pid, state)
 
         @router.get("/docs/{uid}")

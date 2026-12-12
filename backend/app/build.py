@@ -1,5 +1,6 @@
-from functools import lru_cache
 import re
+from functools import lru_cache
+
 from . import ai
 from .word import Source, Writer
 
@@ -7,9 +8,15 @@ from .word import Source, Writer
 def chunks(s):
     buf = ""
     for para in s.split("\n\n"):
-        if buf and len(buf) + len(para) > 6000:
+        if buf and len(buf) + 2 + len(para) > 6000:
             yield buf
             buf = ""
+        while len(para) > 6000:
+            pos = max(para.rfind(" ", 0, 6001), para.rfind("\n", 0, 6001))
+            if pos < 3000:
+                pos = 6000
+            yield para[:pos]
+            para = para[pos:].lstrip()
         buf = (buf + "\n\n" + para).strip()
     if buf:
         yield buf
@@ -53,11 +60,7 @@ def run(req, path, output, progress):
         if flow.rule == "direct":
             return items, []
         if flow.rule != "merge":
-            return [
-                (k, c, src)
-                for k, v, src in items
-                for c in (chunks(v) if k == "text" else [v])
-            ], []
+            return items, []
         # Replace objects with stable sentinels. Model never receives their contents.
         objs = []
         buf = []
@@ -76,7 +79,7 @@ def run(req, path, output, progress):
     total = 0
     for _, _, f, g in work:
         items, _objs = prepare(f, g)
-        total += max(1, sum(k == "text" for k, v, src in items))
+        total += sum(k == "text" for k, v, src in items)
     done = 0
     for dest, _, f, g in work:
         titles = []
@@ -94,16 +97,16 @@ def run(req, path, output, progress):
         progress(done, total, label)
         items, objects = prepare(f, g)
         parts = []
-        start = done
         for k, v, src in items:
             if k == "text":
                 if f.rule != "direct":
-                    v = ai.transform(req.ai, f, v, warnings, label)
+                    v = "\n\n".join(
+                        ai.transform(req.ai, f, part, warnings, label)
+                        for part in chunks(v)
+                    )
                 done += 1
                 progress(done, total, label)
             parts.append((k, v, src))
-        if done == start:
-            done += 1
         if objects:
             combined = "\n".join(v for _, v, _ in parts)
             tokens = re.findall(r"\[\[OBJ:(\d+)\]\]", combined)

@@ -1329,3 +1329,24 @@ progress {
   position: relative;
   overflow: hidden;
 }
+
+/* A narrow knockout distinguishes crossing cables without a junction dot. */
+.react-flow__edge .wire-gap {
+  fill: none;
+  stroke: #f5f7fb;
+  stroke-width: 7;
+  stroke-linecap: round;
+  pointer-events: none;
+}
+.react-flow__edge-connector .react-flow__edge-path {
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.react-flow__edge-connector .react-flow__edge-textbg {
+  fill: white;
+  stroke: #dee5f1;
+}
+.react-flow__edge-connector .react-flow__edge-text {
+  fill: #46577a;
+  font-size: 12px;
+}

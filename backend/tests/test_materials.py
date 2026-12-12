@@ -42,7 +42,7 @@ def test_sample_schemes_reference_real_sections():
             docs = Source(path).blocks
             assert len(docs) == int(path.stem.split("_")[-1])
             documents[path.name] = [b.title for b in docs]
-    assert len(documents) == 9
+    assert len(documents) == 10
     schemes = sorted((KIT / "04_Схемы").glob("*.json"))
     assert len(schemes) == 3
     for path, count in zip(schemes, [4, 10, 1000]):

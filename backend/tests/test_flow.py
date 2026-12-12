@@ -132,9 +132,8 @@ def test_model_rules(rule, figures, count, tmp_path, monkeypatch):
             )
         ],
     )
-    assert len(sent) == count * (
-        4 if rule in ("short", "long") else 1
-    ) and result.blocks[0].meta()["figures"] == int(figures)
+    assert len(sent) == count
+    assert result.blocks[0].meta()["figures"] == int(figures)
     assert "Рисунок 1 –" not in "".join(sent)
 
 

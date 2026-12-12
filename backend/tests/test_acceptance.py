@@ -222,12 +222,16 @@ def test_separate_providers(monkeypatch):
         ai.endpoint(cfg)
 
 
-def test_ai_preserves_list_items_and_reports_fallback():
+def test_custom_list_rewrite_is_kept_with_advisory():
     warnings = []
     original = "– Первый\n\n– Второй"
     rule = Rule(rule="custom", instruction="Изменить время")
-    with patch.object(ai, "call", return_value="Первый и второй"):
-        assert ai.transform(ai.Settings(), rule, original, warnings, "Блок") == original
+    with patch.object(ai, "call", return_value="Первый и второй") as invoke:
+        assert (
+            ai.transform(ai.Settings(), rule, original, warnings, "Блок")
+            == "Первый и второй"
+        )
+    invoke.assert_called_once()
     assert "количество пунктов" in warnings[0]
 
 
@@ -240,18 +244,200 @@ def test_ai_guards_names_codes_and_new_conditions():
     assert ai.added_conditions("Список записей", "Список записей с предыдущего дня")
 
 
-@pytest.mark.parametrize("retries", [0, 2])
-def test_expansion_keeps_source_sentence_if_model_adds_a_condition(retries):
+def test_short_summary_outside_target_is_written_to_docx(tmp_path):
+    source = KIT / "01_Исходники" / "05_Бронирование_4.docx"
+    summary = (
+        "С 1 сентября 2026 года библиотека «Маяк» открыла онлайн-бронирование "
+        "комнат для занятий. Читатели выбирают подходящую по вместимости комнату "
+        "в сводном расписании трёх филиалов."
+    )
+    sheet = Sheet(
+        id="s",
+        name="Сводка",
+        template="t",
+        nodes=[{"id": "n", "kind": "block", "doc": "a"}],
+        edges=[
+            {
+                "id": "e",
+                "source": "n",
+                "target": "output",
+                "section": 0,
+                "rule": "short",
+            }
+        ],
+    )
+    plan = Plan(State(docs=["a"], sheets=[sheet]), Start(sheet="s", rev=0))
+    result = tmp_path / "summary.docx"
+    with patch.object(ai, "call", return_value=summary) as invoke:
+        warnings = plan.run(
+            {"a": source, "t": TEMPLATE}.__getitem__, result, lambda *_: None
+        )
+    invoke.assert_called_once()
+    assert len(summary) == 176
+    assert not warnings
+    assert Source(result).blocks[0].meta()["text"] == summary
+
+
+@pytest.mark.parametrize(
+    "rule,answer",
+    [
+        ("short", "Оператор проверил все заявки."),
+        ("long", "Оператор проверил все полученные заявки."),
+        ("long", "Оператор проверил заявки."),
+        (
+            "long",
+            "Оператор провёл проверку всех заявок, которые поступили на рассмотрение оператору.",
+        ),
+    ],
+)
+def test_length_alone_never_retries_or_replaces_valid_text(rule, answer):
+    warnings = []
+    with patch.object(ai, "call", return_value=answer) as invoke:
+        result = ai.transform(
+            ai.Settings(),
+            Rule(rule=rule),
+            "Оператор проверил все заявки.",
+            warnings,
+            "Блок",
+        )
+    invoke.assert_called_once()
+    assert result == answer
+    assert not warnings
+
+
+def test_wrong_number_still_retries_before_accepting_short_summary():
+    warnings = []
+    original = "Оператор проверил 12 заявок, которые поступили на рассмотрение в отдел."
+    with patch.object(
+        ai, "call", side_effect=["Проверено 15 заявок.", "Проверено 12 заявок."]
+    ) as invoke:
+        result = ai.transform(
+            ai.Settings(), Rule(rule="short"), original, warnings, "Блок"
+        )
+    assert invoke.call_count == 2
+    assert invoke.call_args.args[1][0]["content"].endswith(
+        "Сохрани значения 12. Не добавляй значения 15."
+    )
+    assert result == "Проверено 12 заявок."
+    assert not warnings
+
+
+def test_expansion_warns_without_silently_substituting_source_sentences():
     warnings = []
     original = "Оператор открыл журнал. Проверил заявки."
-    with patch.object(
-        ai,
-        "call",
-        side_effect=[original] * retries
-        + ["Оператор открыл бумажный журнал. Осуществил проверку поступивших заявок."],
-    ):
+    answer = "Оператор открыл бумажный журнал. Осуществил проверку поступивших заявок."
+    with patch.object(ai, "call", return_value=answer) as invoke:
         result = ai.transform(
             ai.Settings(), Rule(rule="long"), original, warnings, "Блок"
         )
-    assert result == "Оператор открыл журнал. Осуществил проверку поступивших заявок."
-    assert not warnings
+    invoke.assert_called_once()
+    assert result == answer
+    assert "новые условия" in warnings[0]
+
+
+@pytest.mark.parametrize(
+    "second", [ValueError("недоступно"), "Есть 9 заявок.", "Есть 12 заявок."]
+)
+def test_failed_correction_keeps_first_result_with_warning(second):
+    warnings = []
+    with patch.object(ai, "call", side_effect=["Подано 15 заявок.", second]) as invoke:
+        result = ai.transform(
+            ai.Settings(), Rule(rule="short"), "Есть 12 заявок.", warnings, "Блок"
+        )
+    assert result == "Подано 15 заявок."
+    assert invoke.call_count == 2
+    assert "Ответ ИИ вставлен" in warnings[-1] and "15" in warnings[-1]
+
+
+def test_numeral_equivalence_does_not_hide_unrelated_changes():
+    original = "В двух залах четыре места, в одном восемь."
+    assert not ai.changes(original, "В 2 залах 4 места, в одном 8.")
+    assert not ai.changes("Всего 4 места.", "Всего четыре места.")
+    assert ai.changes(original, "В 2 залах 4 места, в одном 9.")
+    assert ai.changes("Поступило двадцать четыре заявки.", "Поступило 4 заявки.")
+    assert ai.changes("Рейс А-17. Четыре места.", "Рейс А-4. Четыре места.")
+    assert ai.changes("Рисунок 2. Четыре места.", "Рисунок 4. Четыре места.")
+    assert ai.changes("Код 04.", "Код четыре.")
+
+
+def test_connected_transformations_reach_docx_even_with_advisories(tmp_path):
+    source = KIT / "01_Исходники" / "05_Бронирование_4.docx"
+    summary = (
+        "С 1 сентября 2026 года в библиотеке «Маяк» бронируют комнаты на 4 и 8 мест."
+    )
+    custom = "– Комнаты на 4 места.\n– Комнаты на 8 мест."
+    sheet = Sheet(
+        id="s",
+        name="Сборка",
+        template="t",
+        nodes=[
+            {"id": "a", "kind": "block", "doc": "doc"},
+            {"id": "b", "kind": "block", "doc": "doc", "block": 1},
+            {"id": "sh", "kind": "transform", "rule": "short"},
+            {
+                "id": "list",
+                "kind": "transform",
+                "rule": "custom",
+                "instruction": "Сделай списком",
+            },
+            {"id": "mix", "kind": "transform", "rule": "merge"},
+        ],
+        edges=[
+            {"id": "e1", "source": "a", "target": "sh"},
+            {"id": "e2", "source": "sh", "target": "list"},
+            {"id": "e3", "source": "list", "target": "output", "section": 0},
+            {"id": "e4", "source": "b", "target": "mix"},
+            {"id": "e5", "source": "a", "target": "mix"},
+            {"id": "e6", "source": "mix", "target": "output", "section": 1},
+            {"id": "e7", "source": "b", "target": "output", "section": 2},
+        ],
+    )
+    plan = Plan(State(docs=["doc"], sheets=[sheet]), Start(sheet="s", rev=0))
+
+    def model(cfg, messages):
+        prompt, text = [m["content"] for m in messages]
+        if ai.PROMPTS["short"] in prompt:
+            assert "четыре" in text and "восемь" in text
+            return summary
+        if prompt.endswith("Сделай списком"):
+            assert text == summary
+            return custom
+        assert ai.PROMPTS["merge"] in prompt
+        assert "четыре" in text and "подтверждение" in text
+        return "Общий результат. " + text
+
+    out = tmp_path / "out.docx"
+    with patch.object(ai, "call", side_effect=model) as invoke:
+        warnings = plan.run(
+            {"doc": source, "t": TEMPLATE}.__getitem__, out, lambda *_: None
+        )
+    assert invoke.call_count == 3
+    assert len(warnings) == 1 and "Ответ ИИ вставлен" in warnings[0]
+    blocks = Source(out).blocks
+    assert blocks[0].meta()["text"] == custom
+    assert blocks[1].meta()["text"].startswith("Общий результат.")
+    assert blocks[2].meta()["text"] == Source(source).blocks[1].meta()["text"]
+    assert [(e["node"], e["section"], e["status"]) for e in plan.effects] == [
+        ("sh", 0, "changed"),
+        ("list", 0, "changed"),
+        ("mix", 1, "changed"),
+    ]
+
+
+def test_documented_messages_match_live_prompt_builder():
+    text = next(
+        Source(KIT / "01_Исходники" / "05_Бронирование_4.docx")
+        .blocks[0]
+        .fragments(True, True)
+    )[1]
+    docs = (ROOT / "docs" / "ai-prompts.md").read_text(encoding="utf-8")
+    assert ai.system_prompt(Rule(rule="short"), text) in docs
+    for rule in ("long", "merge", "custom"):
+        prompt = ai.system_prompt(Rule(rule=rule, instruction="Сделай списком"), text)
+        assert prompt.startswith(ai.SYSTEM)
+        assert prompt.removeprefix(ai.SYSTEM) in docs
+    assert ai.correction_prompt(({"12"}, {"15"})) in docs
+    assert (
+        ai.correction_prompt(({"К-0003"}, {"Р-0003"}))
+        == "Сохрани значения К-0003. Не добавляй значения Р-0003."
+    )

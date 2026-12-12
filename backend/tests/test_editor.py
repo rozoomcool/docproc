@@ -374,6 +374,17 @@ def test_multi_input_transform_and_filter(client, monkeypatch):
     doc = Document(BytesIO(c.get("/api/jobs/" + job["id"]).content))
     assert len(doc.inline_shapes) == len(doc.tables) == 1
     assert row["nodes"]["mix"] == "done" and row["nodes"]["output"] == "done"
+    assert row["effects"] == [
+        {
+            "node": "mix",
+            "edge": None,
+            "rule": "custom",
+            "section": 0,
+            "before": len(calls[0]),
+            "after": len(calls[0]),
+            "status": "unchanged",
+        }
+    ]
 
 
 @pytest.mark.parametrize("status,attempts", [(401, 1), (404, 1), (503, 3)])

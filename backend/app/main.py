@@ -91,7 +91,7 @@ async def lifespan(app):
         from .users import provision
 
         provision(DATA, int(os.environ["TEST_USERS"]))
-    for col in ("sheet", "node", "rev", "nodes"):
+    for col in ("sheet", "node", "rev", "nodes", "effects"):
         if col not in [r["name"] for r in sql("pragma table_info(jobs)")]:
             sql(f"alter table jobs add column {col} text")
     expire()
@@ -289,10 +289,11 @@ def task(uid, req, refs, project=None):
             else build.run(req, path, path(uid), progress)
         )
         sql(
-            "update jobs set ended=?,state='done',step='Документ готов',warnings=?,nodes=? where id=?",
+            "update jobs set ended=?,state='done',step='Документ готов',warnings=?,nodes=?,effects=? where id=?",
             time.time(),
             json.dumps(warnings),
             json.dumps({k: "done" for k in nodes}),
+            json.dumps(getattr(req, "effects", [])),
             uid,
         )
     except Exception as e:
@@ -422,6 +423,7 @@ def jobs(user=Depends(owner)):
     for r in rows:
         del r["owner"]
         r["warnings"] = json.loads(r["warnings"])
+        r["effects"] = json.loads(r["effects"] or "[]")
         r["nodes"] = json.loads(r["nodes"] or "{}")
         if r["state"] == "error":
             r["nodes"] = {

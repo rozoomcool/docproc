@@ -266,6 +266,7 @@ class Plan:
             raise ValueError("Введите инструкцию преобразования")
 
     def run(self, path, output, progress):
+        self.effects = []
         target = Source(path(self.template))
         writer = Writer(target)
         sources = {i: Source(path(i)) for i in self.refs if i != self.template}
@@ -292,17 +293,44 @@ class Plan:
                 node_id = rule.id if isinstance(rule, Node) else rule.source
                 progress(done, total, label, node_id)
                 result = []
+                before = after = changed = unchanged = 0
                 for k, v, src in parts:
                     if k == "text":
                         if rule.rule != "direct":
-                            v = "\n\n".join(
-                                ai.transform(self.ai, rule, chunk, warnings, label)
-                                for chunk in chunks(v)
-                            )
+                            texts = []
+                            for chunk in chunks(v):
+                                text = ai.transform(
+                                    self.ai, rule, chunk, warnings, label
+                                )
+                                before += len(chunk)
+                                after += len(text)
+                                if text == chunk:
+                                    unchanged += 1
+                                else:
+                                    changed += 1
+                                texts.append(text)
+                            v = "\n\n".join(texts)
                         if final:
                             done += 1
                             progress(done, total, label, node_id)
                     result.append((k, v, src))
+                if rule.rule != "direct":
+                    status = "empty"
+                    if changed:
+                        status = "partial" if unchanged else "changed"
+                    elif unchanged:
+                        status = "unchanged"
+                    self.effects.append(
+                        {
+                            "node": node_id,
+                            "edge": rule.id if isinstance(rule, Edge) else None,
+                            "rule": rule.rule,
+                            "section": dest,
+                            "before": before,
+                            "after": after,
+                            "status": status,
+                        }
+                    )
                 return result
 
             # Apply downstream object filters before splitting the text for AI.

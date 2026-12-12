@@ -13,16 +13,23 @@ export const notify = (message) =>
   window.dispatchEvent(new CustomEvent('notice', { detail: String(message?.message || message) }));
 export async function api(route, body, pid, method) {
   const form = body instanceof FormData;
-  const resp = await fetch('/api/' + route, {
-    method: method || (body ? 'POST' : 'GET'),
-    headers: {
-      'X-Workspace': workspace,
-      ...(pid ? { 'X-Project': pid } : {}),
-      ...(bearer ? { Authorization: 'Bearer ' + bearer } : {}),
-      ...(body && !form ? { 'Content-Type': 'application/json' } : {}),
-    },
-    body: form ? body : JSON.stringify(body),
-  });
+  let resp;
+  try {
+    resp = await fetch('/api/' + route, {
+      method: method || (body ? 'POST' : 'GET'),
+      headers: {
+        'X-Workspace': workspace,
+        ...(pid ? { 'X-Project': pid } : {}),
+        ...(bearer ? { Authorization: 'Bearer ' + bearer } : {}),
+        ...(body && !form ? { 'Content-Type': 'application/json' } : {}),
+      },
+      body: form ? body : JSON.stringify(body),
+    });
+  } catch {
+    throw Object.assign(Error('Не удалось связаться с сервером. Проверьте подключение.'), {
+      network: true,
+    });
+  }
   if (!resp.ok) {
     const detail = await resp.json().catch(() => ({}));
     throw Object.assign(Error(detail.detail || 'Не удалось выполнить запрос'), { status: resp.status });
@@ -157,7 +164,7 @@ export function useProject(pid, user) {
               await load();
               continue;
             }
-            if (e instanceof TypeError && !e.status && /fetch|network/i.test(e.message)) throw e;
+            if (e.network || e.status >= 500 || [408, 429].includes(e.status)) throw e;
             self.pending.splice(0, batch.length);
             show();
             notify(e);

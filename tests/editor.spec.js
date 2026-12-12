@@ -379,3 +379,48 @@ test('a teammate sees a node moving, an unfinished wire, and its cancellation', 
   await page.mouse.move(365, 270);
   await expect(other.locator('.peer-cursor')).toHaveCount(1);
 });
+
+test('server uses its model, keeps edits on 503 and never sends browser settings', async ({ page }) => {
+  await visit(page, 'ServerAI');
+  await page.evaluate(() => {
+    localStorage.settings = '{';
+    localStorage.aiKey = 'test-unused-key';
+  });
+  await page.getByText('Открыть пример', { exact: true }).click();
+  await expect(page.locator('.card.output')).toContainText('Итоговый документ');
+  await expect(page.getByTitle('Настройки ИИ')).toHaveCount(0);
+  await expect(page.getByText('ИИ · на сервере')).toBeVisible();
+  await page.route('**/api/test', (route) => route.fulfill({ json: { answer: 'Готово' } }));
+  await page.getByText('ИИ · на сервере').click();
+  await expect(page.getByText('ИИ · подключён')).toBeVisible();
+  let interrupted = 0;
+  await page.route('**/api/projects/*', async (route) => {
+    if (route.request().method() === 'PUT' && !interrupted++) {
+      return route.fulfill({ status: 503, json: { detail: 'Временно недоступно' } });
+    }
+    return route.continue();
+  });
+  const edge = page.locator('.output .inrow button.clip').first();
+  await edge.click();
+  await page.getByRole('dialog').getByLabel('Правило', { exact: true }).selectOption('short');
+  await page.getByRole('dialog').getByRole('button', { name: 'Сохранить', exact: true }).click();
+  await expect.poll(() => interrupted, { timeout: 7000 }).toBeGreaterThanOrEqual(2);
+  await expect(page.locator('footer')).toContainText('Сохранено');
+  await page.reload();
+  await edge.click();
+  await expect(page.getByRole('dialog').getByLabel('Правило', { exact: true })).toHaveValue('short');
+  await page.keyboard.press('Escape');
+  await page.route('**/api/run', (route) => route.fulfill({ json: { id: 'test' } }));
+  await page.getByText('Начать обработку', { exact: true }).click();
+  const started = page.waitForRequest('**/api/run');
+  await page.getByRole('button', { name: 'Передать и запустить' }).click();
+  expect(Object.keys((await started).postDataJSON()).sort()).toEqual(['rev', 'sheet']);
+});
+
+test('local editor retains its own AI settings', async ({ page }) => {
+  await page.goto('http://127.0.0.1:18732/');
+  await page.getByText('Открыть пример', { exact: true }).click();
+  await page.getByTitle('Настройки ИИ').click();
+  await expect(page.getByLabel('Ключ доступа')).toBeVisible();
+  await expect(page.getByLabel('Адрес службы ИИ')).toBeVisible();
+});

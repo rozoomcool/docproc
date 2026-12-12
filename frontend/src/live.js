@@ -113,6 +113,15 @@ export function useProject(pid, user) {
     running: false,
     alive: true,
   }).current;
+  // Only ids and the saved graph, never document text or AI credentials.
+  const snapshotKey = 'project:' + user.id + ':' + pid;
+  function snapshot(state) {
+    try {
+      sessionStorage.setItem(snapshotKey, JSON.stringify(state));
+    } catch {
+      sessionStorage.removeItem(snapshotKey);
+    }
+  }
   function show() {
     const draft = structuredClone(self.base);
     for (const op of self.pending) {
@@ -137,6 +146,14 @@ export function useProject(pid, user) {
     );
     if (next.rev > self.rev) {
       self.base = next;
+      if (self.rev < 0) {
+        try {
+          const cached = JSON.parse(sessionStorage.getItem(snapshotKey));
+          if (cached?.rev === next.rev && JSON.stringify(cached) === JSON.stringify(next))
+            self.base = cached;
+        } catch {}
+      }
+      snapshot(self.base);
       self.rev = next.rev;
       setFiles((prev) => (sameFields(prev, self.cache) ? prev : { ...self.cache }));
       show();
@@ -156,6 +173,7 @@ export function useProject(pid, user) {
             if (rev >= self.rev) {
               self.base = { ...next, rev };
               self.rev = rev;
+              snapshot(self.base);
             }
             self.send?.({ rev });
             show();

@@ -4,9 +4,9 @@ import { cardsFor, shareProject, syncCards, shareJobs, shareEdges } from '../src
 import { fresh, blockNode, connect, transformNode, ordered } from '../src/model.js';
 const docs = [{ id: 'a', blocks: [{ title: 'Один' }, { title: 'Два' }] }];
 function graph() {
-  const s = fresh('Сборка');
+  const s = { ...fresh('Сборка'), template: 't', manual_order: true };
   s.nodes.push(blockNode('a', 0, 10, 10), blockNode('a', 1, 20, 20));
-  for (const n of s.nodes) connect(s, n.id, 'output');
+  for (const n of s.nodes) connect(s, n.id, 'output', 0);
   return s;
 }
 test('commit and acknowledgement preserve graph references and measurements', () => {
@@ -57,7 +57,7 @@ test('input index preserves both connection order and template source order', ()
   connect(s, t.id, 'output', 0);
   const ids = s.edges.map((e) => e.id);
   assert.equal(ordered(s, docs)[0].id, ids[1]);
-  s.mode = 'template';
+  s.manual_order = false;
   assert.equal(ordered(s, docs)[0].id, ids[2]);
   assert.deepEqual(
     s.edges.map((e) => e.id),

@@ -11,7 +11,19 @@ export const rules = {
   merge: 'Объединить через ИИ',
 };
 export const heading = (b) => [b?.number, b?.title].filter(Boolean).join(' ');
-export const fresh = (name) => ({ id: id(), name, mode: 'new', nodes: [], edges: [], x: 700, y: 90 });
+export const fresh = (name) => ({
+  id: id(),
+  name,
+  mode: 'template',
+  manual_order: false,
+  nodes: [],
+  edges: [],
+  x: 700,
+  y: 90,
+});
+export const needsTarget = (sheet, template) =>
+  !!sheet && (sheet.mode !== 'template' || !template?.blocks.length);
+export const targetHint = 'Сначала выберите итоговый DOCX с разделами';
 export const blockNode = (doc, block, x = 30, y = 60) => ({
   id: id(),
   kind: 'block',
@@ -81,6 +93,8 @@ export function sources(s, key, index = graphIndex(s)) {
 export function ordered(s, docs, index = graphIndex(s)) {
   const edges = index.inputs.get('output') || [];
   if (s.mode !== 'template' || !edges.some((e) => e.section != null)) return edges;
+  if (s.manual_order)
+    return [...edges].sort((a, b) => (a.section ?? Infinity) - (b.section ?? Infinity));
   const ranks = new Map(),
     order = new Map(docs.map((d, i) => [d.id, i]));
   function compare(a, b) {
@@ -103,19 +117,71 @@ export function ordered(s, docs, index = graphIndex(s)) {
       (a.section == null ? 0 : compare(rank(a), rank(b))),
   );
 }
+// Freeze the visible automatic order only for a manual reorder. Keep
+// transform inputs in their original slots, including during a conflict replay.
+export function preserveOrder(s, docs) {
+  if (s.mode !== 'template' || !s.template || s.manual_order) return;
+  const outputs = ordered(s, docs);
+  let next = 0;
+  s.edges = s.edges.map((e) => (e.target === 'output' ? outputs[next++] : e));
+  s.manual_order = true;
+}
 // Identify both ends by edge ID so a replay after a concurrent insert still
 // moves the intended input. Each target owns an independent order.
 export function moveInput(s, target, edgeId, anchorId, after) {
-  if ((target === 'output' && s.mode === 'template' && s.template) || edgeId === anchorId) return;
+  if (edgeId === anchorId) return;
   const find = (id) => s.edges.findIndex((e) => e.target === target && e.id === id);
   const from = find(edgeId);
   const anchor = find(anchorId);
   if (from < 0 || anchor < 0) return;
+  if (
+    target === 'output' &&
+    s.mode === 'template' &&
+    s.template &&
+    (s.edges[from].section == null || s.edges[from].section !== s.edges[anchor].section)
+  )
+    return;
   const to = anchor + (after ? 1 : 0) - (from < anchor ? 1 : 0);
   const [edge] = s.edges.splice(from, 1);
   s.edges.splice(to, 0, edge);
 }
-export function connect(s, source, target, section = null, edgeId = id()) {
+export function matchingOutput(s, nodes, section, ignore) {
+  if (section == null || !nodes.length) return;
+  const idx = graphIndex(s);
+  return (idx.inputs.get('output') || []).find(
+    (e) =>
+      e.id !== ignore &&
+      e.section === section &&
+      sources(s, e.source, idx).some((n) =>
+        nodes.some(
+          (v) =>
+            n.doc === v.doc && (v.kind === 'document' || n.kind === 'document' || n.block === v.block),
+        ),
+      ),
+  );
+}
+export function checkOutputs(sheet) {
+  const idx = graphIndex(sheet),
+    used = new Map();
+  for (const edge of idx.inputs.get('output') || []) {
+    if (edge.section == null) continue;
+    for (const n of sources(sheet, edge.source, idx)) {
+      const key = n.doc + ':' + edge.section;
+      const seen = used.get(key) || new Set();
+      const block = n.kind === 'document' ? null : n.block;
+      if (seen.has(null) || seen.has(block) || (block === null && seen.size))
+        throw Error('Этот блок уже подключён к разделу');
+      seen.add(block);
+      used.set(key, seen);
+    }
+  }
+}
+export function connect(s, source, target, section = null, edgeId = id(), restoring = false) {
+  if (!restoring) {
+    if (!s.template) throw Error(targetHint);
+    if (target === 'output' && (!Number.isInteger(section) || section < 0))
+      throw Error('Выберите раздел итогового документа');
+  }
   if (!node(s, source) || (target !== 'output' && node(s, target)?.kind !== 'transform'))
     throw Error('Узел недоступен');
   const pending = [target],
@@ -127,22 +193,40 @@ export function connect(s, source, target, section = null, edgeId = id()) {
     seen.add(n);
     for (const e of s.edges) if (e.source === n) pending.push(e.target);
   }
+  if (target === 'output' && !restoring) {
+    const linked = matchingOutput(s, sources(s, source), section);
+    if (linked) return linked.id;
+  }
   const prev = s.edges.find(
     (e) => e.source === source && e.target === target && (e.section ?? null) === section,
   );
-  if (prev) return prev.id;
+  if (prev && !(s.mode === 'template' && target === 'output' && section == null)) return prev.id;
   s.edges.push({ id: edgeId, source, target, section, rule: 'direct' });
   return edgeId;
 }
+export function assignSection(s, edge, section) {
+  if (edge.section === section) return;
+  if (!Number.isInteger(section) || section < 0) throw Error('Выберите раздел итогового документа');
+  if (matchingOutput(s, sources(s, edge.source), section, edge.id))
+    throw Error('Этот блок уже подключён к разделу');
+  s.edges.splice(s.edges.indexOf(edge), 1);
+  edge.section = section;
+  s.edges.push(edge);
+}
 // Generate ids before scheduling this edit. On revision conflicts a replay must
 // keep those ids and skip inputs another participant has already connected.
-export function attachSources(target, sources) {
-  const additions = sources.map((n) => ({ n, edgeId: id() }));
+export function attachSources(target, additionsList, section = null, startY) {
+  const additions = additionsList.map((n) => ({ n, edgeId: id() }));
   return (s) => {
-    const t = node(s, target);
-    if (t?.kind !== 'transform') throw Error('Преобразование уже удалено');
+    const output = target === 'output';
+    if (!s.template) throw Error(targetHint);
+    if (output && (section == null || !s.template)) throw Error('Выберите раздел');
+    const t = output ? s : node(s, target);
+    if (!output && t?.kind !== 'transform') throw Error('Преобразование уже удалено');
     const idx = graphIndex(s);
-    const linked = (idx.inputs.get(target) || []).map((e) => idx.nodes.get(e.source));
+    const linked = (idx.inputs.get(target) || [])
+      .filter((e) => !output || e.section === section)
+      .flatMap((e) => (output ? sources(s, e.source, idx) : [idx.nodes.get(e.source)]));
     const x = t.x - 365;
     const occupied = s.nodes
       .filter((n) => Math.abs(n.x - x) < 335)
@@ -151,18 +235,25 @@ export function attachSources(target, sources) {
         n.y + (n.kind === 'transform' ? 350 + 54 * (idx.inputs.get(n.id)?.length || 0) : 215),
       ])
       .sort((a, b) => a[0] - b[0]);
-    let y = t.y;
+    let y = Math.max(t.y, startY ?? t.y);
     for (const { n, edgeId } of additions) {
-      if (
-        linked.some(
-          (v) => v.kind === n.kind && v.doc === n.doc && (v.kind === 'document' || v.block === n.block),
-        )
-      )
-        continue;
+      const matches = (v) =>
+        v.kind === n.kind && v.doc === n.doc && (v.kind === 'document' || v.block === n.block);
+      if (linked.some(matches)) continue;
       if (idx.nodes.has(n.id)) continue;
+      if (output) {
+        if (linked.some((v) => v.doc === n.doc && (v.kind === 'document' || n.kind === 'document')))
+          throw Error('Раздел уже содержит блоки этого файла');
+        const existing = s.nodes.find(matches);
+        if (existing) {
+          connect(s, existing.id, target, section, edgeId);
+          linked.push(existing);
+          continue;
+        }
+      }
       for (const [top, bottom] of occupied) if (y < bottom && y + 215 > top) y = bottom;
       s.nodes.push({ ...n, x, y });
-      s.edges.push({ id: edgeId, source: n.id, target, section: null, rule: 'direct' });
+      s.edges.push({ id: edgeId, source: n.id, target, section, rule: 'direct' });
       linked.push(n);
       y += 215;
     }
@@ -202,29 +293,72 @@ const ref = (doc, index) =>
   index != null && doc?.blocks[index]
     ? { index, number: doc.blocks[index].number, title: doc.blocks[index].title }
     : null;
+// When identical titles collapse into one destination, reserve exact matches first.
+// Assign only the section here. The original edge order and the rules stay intact.
+function restoreSections(sheet, template, references, onMissing, review) {
+  const idx = graphIndex(sheet);
+  const claims = [];
+  for (const [edge, previous] of references) {
+    const section = lookup(template, previous);
+    edge.section = null;
+    if (section == null) {
+      onMissing(previous, false);
+      continue;
+    }
+    const next = template.blocks[section];
+    const distance = Number.isInteger(previous.index) ? Math.abs(previous.index - section) : Infinity;
+    const matched = (next.number || '') === (previous.number || '');
+    claims.push({ edge, previous, next, section, matched, distance });
+  }
+  claims.sort((a, b) => Number(b.matched) - Number(a.matched) || a.distance - b.distance);
+  const assigned = new Map();
+  for (const { edge, previous, next, section, matched, distance } of claims) {
+    const origins = sources(sheet, edge.source, idx);
+    const used = assigned.get(section) || [];
+    if (
+      used.some(
+        (v) =>
+          v.source === edge.source ||
+          v.origins.some((n) =>
+            origins.some(
+              (x) =>
+                x.doc === n.doc &&
+                (x.kind === 'document' || n.kind === 'document' || n.block === x.block),
+            ),
+          ),
+      )
+    ) {
+      onMissing(previous, true);
+      continue;
+    }
+    edge.section = section;
+    used.push({ source: edge.source, origins });
+    assigned.set(section, used);
+    if (review && (!matched || (!next.number && distance)))
+      review.add(next.title + ' → ' + (next.number || 'строка ' + (section + 1)));
+  }
+}
 export function replaceTarget(s, before, after, review) {
   let lost = 0;
-  for (const e of s.edges)
-    if (e.section != null) {
-      const previous = ref(before, e.section);
-      e.section = lookup(after, previous);
-      if (e.section == null) lost++;
-      else if (review) {
-        const next = after.blocks[e.section];
-        const moved =
-          previous.number || next.number
-            ? previous.number !== next.number
-            : previous.index !== e.section;
-        if (moved) review.add(next.title + ' → ' + (next.number || 'строка ' + (e.section + 1)));
-      }
-    }
+  const references = s.edges
+    .filter((e) => e.target === 'output' && e.section != null)
+    .map((e) => [e, ref(before, e.section)]);
+  restoreSections(
+    s,
+    after,
+    references,
+    () => {
+      lost++;
+    },
+    review,
+  );
   s.template = after.id;
   s.mode = 'template';
   return lost;
 }
 const cleanRule = (v) => ({
   rule: Object.hasOwn(rules, v.rule) ? v.rule : 'direct',
-  instruction: String(v.instruction || '').slice(0, 4000),
+  instruction: v.rule === 'custom' ? String(v.instruction || '').slice(0, 4000) : '',
 });
 export function serialize(s, docs, template) {
   return {
@@ -234,6 +368,7 @@ export function serialize(s, docs, template) {
     sources: docs.map((d) => d.name),
     template: template?.name,
     mode: s.mode,
+    manual_order: !!s.manual_order,
     x: s.x,
     y: s.y,
     nodes: s.nodes.map((n) => {
@@ -268,13 +403,12 @@ export function restore(file, docs, template) {
       : !Array.isArray(file.nodes) || !Array.isArray(file.edges))
   )
     throw Error('Повреждена схема');
-  if (
-    file.count > docs.length ||
-    (!template && (file.mode === 'template' || file.version === 1 || file.template))
-  )
-    return { waiting: true };
+  if (file.count > docs.length || !template?.blocks?.length) return { waiting: true };
   const sheet = fresh(String(file.name || 'Импорт').slice(0, 120)),
     missing = [];
+  // Missing headings remain visible for reassignment after an import.
+  sheet.manual_order = false;
+  sheet.template = template?.id;
   function input(v) {
     const doc = docs[v.source - 1],
       index = lookup(doc, v);
@@ -290,10 +424,11 @@ export function restore(file, docs, template) {
     sheet.nodes.push(n);
     return n;
   }
-  function section(v) {
-    const k = lookup(template, v);
-    if (v && k == null) missing.push(v.title);
-    return k;
+  const references = [];
+  function restoreEdge(source, target, ref) {
+    const key = connect(sheet, source, target, null, id(), true);
+    if (target === 'output') references.push([sheet.edges.at(-1), ref]);
+    return key;
   }
   if (file.version === 1) {
     sheet.mode = 'template';
@@ -301,17 +436,17 @@ export function restore(file, docs, template) {
       const inputs = f.inputs.map(input).filter(Boolean);
       if (!inputs.length) continue;
       if (inputs.length === 1) {
-        connect(sheet, inputs[0].id, 'output', section(f.target));
+        restoreEdge(inputs[0].id, 'output', f.target);
         Object.assign(sheet.edges.at(-1), cleanRule(f));
       } else {
         const t = { ...transformNode(350, 50 + sheet.edges.length * 100), ...cleanRule(f) };
         sheet.nodes.push(t);
         for (const n of inputs) connect(sheet, n.id, t.id);
-        connect(sheet, t.id, 'output', section(f.target));
+        restoreEdge(t.id, 'output', f.target);
       }
     }
   } else {
-    sheet.mode = file.mode === 'template' ? 'template' : 'new';
+    sheet.mode = 'template';
     sheet.x = file.x;
     sheet.y = file.y;
     const keys = new Map([['output', 'output']]);
@@ -340,9 +475,17 @@ export function restore(file, docs, template) {
       keys.set(v.id, n.id);
       if (n.instruction) Object.assign(n, editText(null, n.instruction));
     }
-    for (const v of file.edges) {
+    for (const v of [...file.edges].sort(
+      (a, b) => Number(a.target === 'output') - Number(b.target === 'output'),
+    )) {
       if (!keys.has(v.source) || !keys.has(v.target)) continue;
-      const key = connect(sheet, keys.get(v.source), keys.get(v.target), section(v.section));
+      const source = keys.get(v.source),
+        target = keys.get(v.target);
+      if (target === 'output' && !sources(sheet, source).length) {
+        missing.push('нет входов преобразования');
+        continue;
+      }
+      const key = restoreEdge(source, target, v.section);
       Object.assign(
         sheet.edges.find((e) => e.id === key),
         cleanRule(v),
@@ -350,8 +493,18 @@ export function restore(file, docs, template) {
       );
     }
   }
-  sheet.template = template?.id;
-  return { sheet, missing };
+  restoreSections(sheet, template, references, (v, occupied) => {
+    missing.push(
+      !v ? 'раздел не задан' : occupied ? heading(v) + ' (раздел уже занят этим блоком)' : v.title,
+    );
+  });
+  sheet.manual_order = sheet.mode === 'template' && file.manual_order === true;
+  const idx = graphIndex(sheet);
+  const restored = (idx.inputs.get('output') || []).reduce(
+    (sum, e) => sum + (e.section == null ? 0 : sources(sheet, e.source, idx).length),
+    0,
+  );
+  return { sheet, missing, restored };
 }
 // A text operation carries its causal history, so a replay after HTTP 409 can merge it.
 function loadText(...versions) {

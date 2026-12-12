@@ -1,6 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  fresh,
+  blockNode,
+  preserveOrder,
+  needsTarget,
+  assignSection,
   serialize,
   restore,
   mergeText,
@@ -16,7 +21,11 @@ test('template replacement reports shifted matches separately from lost titles',
   const section = (number, title = 'Контроль качества') => ({ number, title });
   const before = { blocks: [section('1.1'), section('1.2'), section('2', 'Отчёт')] };
   const after = { id: 'next', blocks: [section('1.1'), section('1.2', 'Проверка')] };
-  const sheet = { edges: [0, 1, 2].map((section) => ({ section })) };
+  const nodes = [0, 1, 2].map((i) => blockNode('file', i));
+  const sheet = {
+    nodes,
+    edges: nodes.map((node, section) => ({ source: node.id, target: 'output', section })),
+  };
   const review = new Set();
   assert.equal(replaceTarget(sheet, before, after, review), 1);
   assert.deepEqual([...review], ['Контроль качества → 1.1']);
@@ -42,7 +51,9 @@ test('links and reference matching', () => {
   };
   const s = {
     name: 'Моя',
-    mode: 'new',
+    mode: 'template',
+    template: 't',
+    manual_order: true,
     nodes: [
       { id: 'a', kind: 'block', doc: 'a', block: 1 },
       { id: 'b', kind: 'transform', rule: 'short' },
@@ -55,10 +66,14 @@ test('links and reference matching', () => {
   connect(s, 'a', 'output', 0);
   assert.deepEqual(
     ordered(s, [doc]).map((x) => x.source),
-    ['b', 'a'],
+    ['a', 'b'],
   );
-  const file = serialize(s, [doc]);
-  const { sheet } = restore(file, [{ ...doc, id: 'changed', blocks: doc.blocks.slice().reverse() }]);
+  const file = serialize(s, [doc], doc);
+  const { sheet } = restore(
+    file,
+    [{ ...doc, id: 'changed', blocks: doc.blocks.slice().reverse() }],
+    doc,
+  );
   assert.equal(sheet.nodes[0].block, 0);
   assert.equal(sheet.nodes[0].doc, 'changed');
   assert.equal(sheet.edges.length, 3);
@@ -85,6 +100,7 @@ test('source references wait for missing files and template', () => {
 });
 test('new graphs reject directional cycles and keep disconnects independent', () => {
   const s = {
+    template: 't',
     nodes: [
       { id: 'x', kind: 'transform' },
       { id: 'y', kind: 'transform' },
@@ -172,4 +188,125 @@ test('document sources stay compact, replay safely and keep transform order inde
     ['transform', 'document', 'document'],
   );
   assert.equal(sheet.edges[2].section, 0);
+});
+
+test('new sheets require a template and order outputs independently in each section', () => {
+  const s = fresh('Разделы');
+  const template = { id: 't', blocks: [{ title: 'Введение' }, { title: 'Заключение' }] };
+  const doc = {
+    id: 'a',
+    name: 'Текст',
+    blocks: [{ title: 'Один' }, { title: 'Два' }, { title: 'Три' }],
+  };
+  assert.equal(s.mode, 'template');
+  assert.equal(needsTarget(s), true);
+  assert.equal(needsTarget(s, { blocks: [] }), true);
+  const [a, b, c] = [0, 1, 2].map((i) => blockNode('a', i));
+  assert.throws(() => attachSources('output', [b], 0)(s), /итоговый DOCX/);
+  assert.throws(() => connect(s, b.id, 'output', 0), /итоговый DOCX/);
+  assert.equal(s.nodes.length, 0);
+  s.template = template.id;
+  assert.equal(needsTarget(s, template), false);
+  s.nodes.push(a, b, c);
+  assert.throws(() => connect(s, a.id, 'output'), /раздел/);
+  const order = () => ordered(s, [doc]).map((e) => e.id);
+  connect(s, c.id, 'output', 0, 'c');
+  connect(s, b.id, 'output', 1, 'b');
+  connect(s, a.id, 'output', 0, 'a');
+  assert.deepEqual(order(), ['a', 'c', 'b']);
+  s.manual_order = true;
+  assert.deepEqual(order(), ['c', 'a', 'b']);
+  moveInput(s, 'output', 'b', 'c', false);
+  assert.deepEqual(order(), ['c', 'a', 'b']);
+  moveInput(s, 'output', 'a', 'c', false);
+  assert.deepEqual(order(), ['a', 'c', 'b']);
+  assignSection(
+    s,
+    s.edges.find((e) => e.id === 'a'),
+    1,
+  );
+  assert.deepEqual(order(), ['c', 'b', 'a']);
+  const restored = restore(serialize(s, [doc], template), [doc], template).sheet;
+  assert.deepEqual(
+    ordered(restored, [doc]).map((e) => restored.nodes.find((n) => n.id === e.source).block),
+    [2, 1, 0],
+  );
+});
+
+test('legacy templates retain the visible order on first edit and through missing headings', () => {
+  const s = { ...fresh('Раннее руководство'), manual_order: false, template: 't' };
+  const doc = { id: 'f', name: 'Исходник', blocks: [{ title: 'Один' }, { title: 'Два' }] };
+  const template = { id: 't', name: 'Шаблон', blocks: [{ title: 'Введение' }, { title: 'Заключение' }] };
+  const [a, b] = [0, 1].map((i) => blockNode('f', i));
+  s.nodes.push(a, b);
+  connect(s, b.id, 'output', 0, 'b');
+  connect(s, a.id, 'output', 1, 'c');
+  connect(s, a.id, 'output', 0, 'a');
+  const displayed = ordered(s, [doc]);
+  preserveOrder(s, [doc]);
+  assert.deepEqual(s.edges, displayed);
+  assert.deepEqual(
+    s.edges.map((e) => e.id),
+    ['a', 'b', 'c'],
+  );
+  moveInput(s, 'output', 'a', 'b', true);
+  preserveOrder(s, [doc]);
+  assert.deepEqual(
+    s.edges.map((e) => e.id),
+    ['b', 'a', 'c'],
+  );
+  const other = { id: 'u', name: 'Обновлённый', blocks: [{ title: 'Вместо прежних заголовков' }] };
+  assert.equal(replaceTarget(s, template, other), 3);
+  const restored = restore(serialize(s, [doc], other), [doc], other).sheet;
+  assert.equal(restored.edges.length, 3);
+  const [, first, second] = restored.edges;
+  assignSection(restored, first, 0);
+  assert.throws(() => assignSection(restored, second, 0), /уже подключён/);
+});
+
+test('same block copies return the original edge, lost destinations keep both rules', () => {
+  const s = { ...fresh('Тест'), template: 't' };
+  const docs = [{ id: 'd', name: 'Данные', blocks: [{ title: 'Один', number: '1' }] }];
+  const t = {
+    id: 't',
+    blocks: [
+      { title: 'Итоги', number: '1.1' },
+      { title: 'Итоги', number: '2.1' },
+    ],
+  };
+  const a = blockNode('d', 0),
+    b = blockNode('d', 0);
+  s.nodes.push(a, b);
+  const key = connect(s, a.id, 'output', 0);
+  assert.equal(connect(s, b.id, 'output', 0), key);
+  connect(s, a.id, 'output', 1);
+  s.edges[0].rule = 'short';
+  s.edges[1].rule = 'long';
+  const json = serialize(s, docs, t);
+  const r = restore(json, docs, { ...t, blocks: t.blocks.slice(0, 1) });
+  assert.deepEqual(
+    r.sheet.edges.map((e) => [e.section, e.rule]),
+    [
+      [0, 'short'],
+      [null, 'long'],
+    ],
+  );
+  assert.equal(r.restored, 1);
+  assert.equal(r.missing.length, 1);
+  const secondOnly = { ...t, id: 't2', blocks: t.blocks.slice(1) };
+  const expected = [
+    [null, 'short'],
+    [0, 'long'],
+  ];
+  const result = restore(json, docs, secondOnly);
+  assert.deepEqual(
+    result.sheet.edges.map((e) => [e.section, e.rule]),
+    expected,
+  );
+  assert.equal(replaceTarget(s, t, secondOnly), 1);
+  assert.deepEqual(
+    s.edges.map((e) => [e.section, e.rule]),
+    expected,
+  );
+  assert.equal(restore({ ...json, mode: 'new' }, docs).waiting, true);
 });

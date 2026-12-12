@@ -1,6 +1,6 @@
 // Presentation data contains no viewport or drag state. A new snapshot can
 // change coordinates without invalidating the content of any card.
-import { heading, rules, graphIndex, ordered, documentMeta } from './model.js';
+import { heading, rules, graphIndex, ordered, documentMeta, needsTarget } from './model.js';
 
 export function sameFields(a, b) {
   return (
@@ -92,6 +92,8 @@ export function cardsFor(sheet, docs, template, peers, phases) {
       meta: n.kind === 'document' ? documentMeta(doc) : doc?.blocks[n.block],
       docName: doc?.name,
       mode: output ? sheet.mode : null,
+      legacy: output && !sheet.manual_order,
+      locked: needsTarget(sheet, template),
       template: output ? template : null,
       owner: owners.get(n.id),
       phase: phases?.[n.id],

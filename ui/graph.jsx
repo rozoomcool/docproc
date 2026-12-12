@@ -12,6 +12,8 @@ import React, {
 import {
   ReactFlow,
   Background,
+  BaseEdge,
+  useStore,
   Handle,
   Position,
   ReactFlowProvider,
@@ -38,7 +40,6 @@ import {
 import {
   node,
   heading,
-  graphIndex,
   connect,
   id,
   mergeText,
@@ -53,6 +54,7 @@ import { notify } from './live';
 import { cardsFor, syncCards, sameFields, shareEdges } from './canvas';
 import { useHandler } from './hooks';
 import { inputPort, InputRow, InputList } from './inputs';
+import { arrange, cable, corridors } from './layout';
 
 const Context = createContext(null);
 const colors = ['#008671', '#db5b24', '#ae40c8', '#4261e1', '#bb4079'];
@@ -301,6 +303,58 @@ function CardContent({ id: key, data }) {
 }
 // NodeWrapper positions the card. The contents don't depend on x/y or zoom.
 const types = { card: memo(CardContent, (prev, next) => prev.data === next.data) };
+const boxesBySnapshot = new WeakMap();
+function obstacles(nodes) {
+  let boxes = boxesBySnapshot.get(nodes);
+  if (!boxes) {
+    boxes = nodes
+      .map((n) => ({
+        id: n.id,
+        inputs: n.data.inputs,
+        ...n.position,
+        width: n.measured?.width || 326,
+        height: n.measured?.height || 220,
+      }))
+      .sort((a, b) => a.x - b.x);
+    boxesBySnapshot.set(nodes, boxes);
+  }
+  return boxes;
+}
+
+function Wire({ route, id, label, style, markerEnd, interactionWidth }) {
+  return (
+    <>
+      <path d={route.path} className="wire-gap" />
+      <BaseEdge
+        id={id}
+        {...route}
+        label={label}
+        style={style}
+        markerEnd={markerEnd}
+        interactionWidth={interactionWidth}
+        labelBgPadding={[6, 4]}
+        labelBgBorderRadius={5}
+      />
+    </>
+  );
+}
+// Only connections spanning another column need obstacle measurements.
+function LongWire(props) {
+  const { sourceX: x, sourceY: y, targetX: u, targetY: v } = props;
+  const nodes = useStore((state) => state.nodes);
+  return (
+    <Wire
+      {...props}
+      route={cable(x, y, u, v, corridors(obstacles(nodes), x, y, u, v, props.target, props.id))}
+    />
+  );
+}
+function Connector(props) {
+  const { sourceX: x, sourceY: y, targetX: u, targetY: v } = props;
+  if (u - x > 440) return <LongWire {...props} />;
+  return <Wire {...props} route={cable(x, y, u, v)} />;
+}
+const edgeTypes = { connector: memo(Connector) };
 const multiple = ['Shift', 'Control', 'Meta'];
 // Keep marker and style identities stable even when a node's coordinates change.
 const strokes = Object.fromEntries(
@@ -521,6 +575,7 @@ function Board(props) {
           const stroke = edge === e.id ? '#ef6329' : src.kind === 'transform' ? '#9460db' : '#4775e8';
           return {
             id: e.id,
+            type: 'connector',
             source: e.source,
             target: e.target,
             ariaLabel: 'Связь · ' + (rules[e.rule] || 'Прямой перенос'),
@@ -545,28 +600,30 @@ function Board(props) {
     add(transformNode(p.x - 163, p.y - 146 + count * 60));
   }
   function layout() {
-    update((s) => {
-      const { inputs } = graphIndex(s);
-      let level = 0,
-        remaining = new Set(s.nodes.map((n) => n.id));
-      while (remaining.size) {
-        const current = s.nodes.filter(
-          (n) => remaining.has(n.id) && (inputs.get(n.id) || []).every((e) => !remaining.has(e.source)),
-        );
-        if (!current.length) break;
-        let y = 40;
-        for (const n of current) {
-          n.x = level * 355 + 40;
-          n.y = y;
-          y += n.kind !== 'transform' ? 235 : 360 + (inputs.get(n.id) || []).length * 54;
-          remaining.delete(n.id);
-        }
-        level++;
+    const measures = new Map();
+    for (const card of flow.getNodes()) {
+      const bounds = flow.getInternalNode(card.id)?.internals.handleBounds;
+      const source = bounds?.source?.[0];
+      const ports = new Map();
+      for (const h of bounds?.target || []) {
+        if (h.id?.startsWith('input-')) ports.set(h.id.slice(6), h.y + h.height / 2);
       }
-      s.x = level * 355 + 60;
-      s.y = 60;
+      measures.set(card.id, {
+        ...card.measured,
+        ports,
+        out: source ? source.y + source.height / 2 : undefined,
+      });
+    }
+    update((s) => {
+      const positions = arrange(s, docs, measures);
+      for (const n of s.nodes) Object.assign(n, positions.get(n.id));
+      Object.assign(s, positions.get('output'));
     });
-    setTimeout(() => flow.fitView({ padding: 0.15, maxZoom: 1 }), 100);
+    requestAnimationFrame(() =>
+      requestAnimationFrame(() => {
+        if (host.current) flow.fitView({ padding: 0.18, maxZoom: 1, duration: 230 });
+      }),
+    );
   }
   useEffect(() => {
     function keydown(e) {
@@ -682,6 +739,7 @@ function Board(props) {
           onNodesChange={onChanges}
           onSelectionChange={onSelectionChange}
           edges={edges}
+          edgeTypes={edgeTypes}
           nodeTypes={types}
           minZoom={0.12}
           maxZoom={2.5}

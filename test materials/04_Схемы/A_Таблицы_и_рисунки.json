@@ -5,7 +5,7 @@
   "sources": [
     "03_Отчёты_900.docx"
   ],
-  "mode": "new",
+  "mode": "template",
   "x": 480,
   "y": 45,
   "nodes": [
@@ -63,7 +63,11 @@
       "id": "96f57183e24b8aaa36bf6bfa547582b5",
       "source": "485553b61cc8eba5665e90a49dce0372",
       "target": "output",
-      "section": null,
+      "section": {
+        "title": "Общие сведения",
+        "index": 0,
+        "number": "1"
+      },
       "rule": "direct",
       "instruction": ""
     },
@@ -71,7 +75,11 @@
       "id": "a6af8477395fe34135f7a84f1cb8bd99",
       "source": "ccfbbd65f6ee8715ca357f9dd5d2cf62",
       "target": "output",
-      "section": null,
+      "section": {
+        "title": "Назначение и цели",
+        "index": 1,
+        "number": "2"
+      },
       "rule": "direct",
       "instruction": ""
     },
@@ -79,7 +87,11 @@
       "id": "dd30959879490bfedeb6eaa0a93bc22b",
       "source": "434e6db33354948bddc70bcbb0c65259",
       "target": "output",
-      "section": null,
+      "section": {
+        "title": "Требования к системе",
+        "index": 2,
+        "number": "3"
+      },
       "rule": "direct",
       "instruction": ""
     },
@@ -87,9 +99,15 @@
       "id": "405f89519b886d3ac38ef241117c9215",
       "source": "41c6cb1fefbd9d6b1871b3bc7716d59b",
       "target": "output",
-      "section": null,
+      "section": {
+        "title": "Результаты проверки",
+        "index": 3,
+        "number": "4"
+      },
       "rule": "direct",
       "instruction": ""
     }
-  ]
+  ],
+  "template": "08_Итоговый_документ_4.docx",
+  "manual_order": false
 }

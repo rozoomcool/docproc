@@ -42,7 +42,7 @@ def test_sample_schemes_reference_real_sections():
             docs = Source(path).blocks
             assert len(docs) == int(path.stem.split("_")[-1])
             documents[path.name] = [b.title for b in docs]
-    assert len(documents) == 7
+    assert len(documents) == 9
     schemes = sorted((KIT / "04_Схемы").glob("*.json"))
     assert len(schemes) == 3
     for path, count in zip(schemes, [4, 10, 1000]):
@@ -54,3 +54,28 @@ def test_sample_schemes_reference_real_sections():
         for edge in sheet["edges"]:
             if ref := edge["section"]:
                 assert documents[sheet["template"]][ref["index"]] == ref["title"]
+
+
+def test_specification_template_has_empty_numbered_sections():
+    sections = Source(KIT / "02_Шаблоны" / "07_Итоговый_документ_по_ТЗ_27.docx").blocks
+    expected = [
+        "1",
+        "2",
+        "2.1",
+        "2.2",
+        "3",
+        "3.1",
+        "3.2",
+        "4",
+        "4.1",
+        *(f"4.1.{i}" for i in range(1, 5)),
+        "4.2",
+        *(f"4.2.{i}" for i in range(1, 10)),
+        "4.3",
+        "4.4",
+        "4.5",
+        "5",
+    ]
+    assert [s.number for s in sections] == expected
+    assert all(s.level == s.number.count(".") + 1 and not s.parts for s in sections)
+    assert sections[expected.index("4.2.6")].title == "Формирование итогового документа"

@@ -1,3 +1,5 @@
 *.cmd whitespace=cr-at-eol
+*.command text eol=lf
+Dockerfile text eol=lf
 frontend/static/editor.js linguist-generated=true whitespace=-blank-at-eol
 frontend/static/editor.css linguist-generated=true

@@ -12,7 +12,9 @@ const esc = (v) =>
 const icon = (n) => '<i data-lucide="' + n + '"></i>',
   icons = () => window.lucide.createIcons();
 const uid = () =>
-  Array.from(crypto.getRandomValues(new Uint8Array(32)), (x) => x.toString(16).padStart(2, '0')).join('');
+  Array.from(crypto.getRandomValues(new Uint8Array(32)), (x) => x.toString(16).padStart(2, '0')).join(
+    '',
+  );
 const token = (localStorage.workspace ||= uid());
 const rules = {
   direct: 'Прямой перенос',
@@ -450,7 +452,9 @@ function docHTML(d, index, target = false) {
     '</span></button><small>' +
     d.blocks.length +
     '</small>' +
-    (target ? '' : '<button title="Удалить источник" class="ico remove">' + icon('trash-2') + '</button>') +
+    (target
+      ? ''
+      : '<button title="Удалить источник" class="ico remove">' + icon('trash-2') + '</button>') +
     '</div>' +
     rows +
     '</div>'
@@ -622,7 +626,9 @@ function render() {
           config.days +
           ' дн. хранения';
   if (p.waiting) {
-    const missing = Array.isArray(p.waiting.sources) ? p.waiting.sources.slice(p.docs.length).join(', ') : '';
+    const missing = Array.isArray(p.waiting.sources)
+      ? p.waiting.sources.slice(p.docs.length).join(', ')
+      : '';
     warn(
       'Схема ожидает файлы. Нужно исходников: ' +
         p.waiting.count +
@@ -1005,7 +1011,12 @@ async function build() {
     const data = {
       docs: p.docs.map((d) => d.id),
       template: p.template.id,
-      flows: flows.map(({ inputs, target, rule, instruction }) => ({ inputs, target, rule, instruction })),
+      flows: flows.map(({ inputs, target, rule, instruction }) => ({
+        inputs,
+        target,
+        rule,
+        instruction,
+      })),
       ...(ai.length ? { ai: settings } : {}),
     };
     latest = (await api('jobs', data)).id;
@@ -1096,7 +1107,11 @@ async function start() {
     const r = await fetch('/api/connect', { method: 'POST', headers: { 'X-Setup': nonce } });
     if (r.ok) {
       sessionStorage.aiKey = (await r.json()).key;
-      localStorage.settings = JSON.stringify({ url: config.url, model: config.model, no_thinking: true });
+      localStorage.settings = JSON.stringify({
+        url: config.url,
+        model: config.model,
+        no_thinking: true,
+      });
       toast('DeepSeek настроен для этой вкладки');
     }
   }
@@ -1153,7 +1168,9 @@ async function start() {
     await $('#demo').onclick();
   }
   if (expired)
-    warn('Некоторые файлы больше не хранятся на сервере. Загрузите их заново и примените сохранённую схему.');
+    warn(
+      'Некоторые файлы больше не хранятся на сервере. Загрузите их заново и примените сохранённую схему.',
+    );
   await poll(true);
   setInterval(
     () =>

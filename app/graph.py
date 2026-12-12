@@ -173,7 +173,7 @@ class Plan:
         assigned = defaultdict(set)
         for out in self.parents["output"]:
             if self.template and out.section is None:
-                raise ValueError("Назначьте раздел каждому входу Output")
+                raise ValueError("Назначьте раздел каждому входу итогового документа")
             needed = {out.source}
             for nid in reversed(order):
                 if nid in needed:
@@ -200,7 +200,7 @@ class Plan:
                         self.validate(e)
             self.routes.append((out, stages, min(positions)))
         if not self.routes:
-            raise ValueError("Подключите хотя бы один блок к Output")
+            raise ValueError("Добавьте хотя бы один блок в итоговый документ")
         if self.template:
             self.routes.sort(key=lambda t: (t[0].section, t[2]))
         self.unused = len(self.nodes) - len(seen)
@@ -223,13 +223,13 @@ class Plan:
             buf.seek(0)
             target = Source(buf)
             anchor = target.doc.add_paragraph()._p
-            target.blocks.append(Block("Output", "", 0, anchor))
+            target.blocks.append(Block("Итоговый документ", "", 0, anchor))
         writer = Writer(target)
         sources = {i: Source(path(i)) for i in self.refs if i != self.template}
         warnings = []
         if self.unused:
             warnings.append(
-                f"Не подключено к Output: {self.unused}. Эти ноды пропущены."
+                f"Пропущено узлов без связи с итоговым документом — {self.unused}."
             )
         done = 0
         total = sum(
@@ -237,7 +237,11 @@ class Plan:
         )
         for pos, (out, route, _) in enumerate(self.routes, 1):
             dest = out.section if self.template else 0
-            heading = target.blocks[dest].title if self.template else f"Output №{pos}"
+            heading = (
+                target.blocks[dest].title
+                if self.template
+                else f"Итоговый документ · позиция {pos}"
+            )
             results = {}
             names = {}
 

@@ -63,7 +63,7 @@ test('whole DOCX inputs share a transform, preserve media and reorder through JS
   await expect(picker.getByRole('checkbox').first()).toBeDisabled();
   await picker.getByText('Отмена').click();
   await t.getByLabel('Правило').selectOption('direct');
-  await t.getByTitle('Подключить к Output').click();
+  await t.getByTitle('Добавить в итоговый документ').click();
   await expect(page.locator('.output .inrow')).toHaveCount(1);
   await rows.last().locator('.order-grip').press('Home');
   await expect(rows.first()).toContainText('Регламент.docx');
@@ -116,7 +116,7 @@ test('drop a file and a block from another file directly on a transformation', a
   await expect(rows.last().locator('.input-detail')).toHaveText('Регламент.docx');
   await expect(page.locator('.docnode')).toHaveCount(2);
   await t.getByLabel('Правило').selectOption('direct');
-  await t.getByTitle('Подключить к Output').click();
+  await t.getByTitle('Добавить в итоговый документ').click();
   await expect(page.locator('.react-flow__edge-path')).toHaveCount(3);
   await page.screenshot({ path: test.info().outputPath('mixed.png') });
   const doc = await result(page);
@@ -136,7 +136,7 @@ test('a single transform with two files fills one template section in the select
   await page.getByText('Выбрать все', { exact: true }).click();
   await page.getByText('Подключить · 2').click();
   await t.getByLabel('Правило').selectOption('direct');
-  await t.getByTitle('Подключить к Output').click();
+  await t.getByTitle('Добавить в итоговый документ').click();
   await page.getByText('Схема связей', { exact: true }).click();
   await page.getByLabel('Итоговый файл').setInputFiles('static/samples/Руководство.docx');
   await expect(page.locator('[data-target="0"]')).toBeVisible();

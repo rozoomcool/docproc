@@ -611,7 +611,7 @@ function render() {
     : !p.template
       ? 'Добавьте итоговый DOCX с заголовками.'
       : p.mode === 'map'
-        ? 'Соедините заголовки мышью или двумя кликами. Двойной клик по стрелке откроет правило.'
+        ? 'Соедините заголовки мышью или двумя щелчками. Двойной щелчок по стрелке откроет правило.'
         : 'Веток к сборке ' +
           ready.length +
           ' из ' +
@@ -817,13 +817,13 @@ function projectList() {
 function aiDialog() {
   show(
     'Настройки ИИ',
-    '<p>Используется OpenAI-совместимый Chat Completions. На указанный адрес отправляются выбранные фрагменты и ключ. Прямой перенос работает без сети.</p>' +
-      '<label>Базовый адрес API<input id="base" value="' +
+    '<p>На указанный адрес отправляются выбранные фрагменты и ключ. Прямой перенос работает без сети.</p>' +
+      '<label>Адрес службы ИИ<input id="base" value="' +
       esc(settings.url) +
       '"></label><label>Модель<div class="row"><input id="model" list="models" value="' +
       esc(settings.model) +
       '"><button class="outline" id="listModels">Список</button></div></label><datalist id="models"></datalist>' +
-      '<label>Ключ API<input type="password" id="secret" autocomplete="off" placeholder="Ключ провайдера"></label><br>' +
+      '<label>Ключ доступа<input type="password" id="secret" autocomplete="off" placeholder="Ключ службы ИИ"></label><br>' +
       '<label class="check"><input id="remember" type="checkbox" ' +
       (localStorage.aiKey ? 'checked' : '') +
       '>Запомнить ключ в этом браузере</label><br>' +

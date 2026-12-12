@@ -1,5 +1,6 @@
 @echo off
 setlocal
+chcp 65001 >nul
 cd /d "%~dp0"
 if exist "runtime\python.exe" (
   "runtime\python.exe" run.py
@@ -13,5 +14,5 @@ if not exist ".venv\Scripts\python.exe" (
 .venv\Scripts\python.exe run.py || goto failed
 exit /b
 :failed
-echo Please use the portable Windows archive or install Python 3.11+.
+echo Используйте готовый архив для Windows или установите Python версии 3.11 и выше.
 pause

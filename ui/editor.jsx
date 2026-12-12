@@ -397,7 +397,10 @@ function Home({ user, open, reload, team, choose }) {
             <div>
               <small>ПЕРВЫЕ ШАГИ</small>
               <h2>Соберите документ из разделов DOCX</h2>
-              <p>Загрузите исходники в проект, перетащите блоки на холст и подключите их к Output.</p>
+              <p>
+                Загрузите исходники в проект, перетащите блоки на холст и добавьте их в итоговый
+                документ.
+              </p>
               <button className="outline" onClick={createProject}>
                 Создать первый проект <ArrowUpRight />
               </button>
@@ -883,7 +886,7 @@ function Editor({ project, user, back }) {
         if (template && (v.version === 1 || v.template || v.mode === 'template')) v.dest = template.id;
         accept(v, docs, files[v.dest]);
       })
-      .catch(() => notify('Некорректный JSON схемы'));
+      .catch(() => notify('Некорректный файл схемы'));
   }
   async function onFiles(list) {
     if (loading) return;
@@ -948,7 +951,7 @@ function Editor({ project, user, back }) {
       ...sheet.nodes.filter((n) => ids.has(n.id)),
       ...sheet.edges.filter((e) => ids.has(e.target)),
     ];
-    if (!parts.length) return notify('Подключите блок к Output');
+    if (!parts.length) return notify('Добавьте блок в итоговый документ');
     if (parts.some((n) => n.rule === 'custom' && !n.instruction?.trim()))
       return notify('Введите инструкцию преобразования');
     const ai = parts.some((n) => n.rule && n.rule !== 'direct');
@@ -1036,8 +1039,8 @@ function Editor({ project, user, back }) {
           : !sheet.nodes.length
             ? 'Перетащите блок на холст или нажмите на его название'
             : !incoming(sheet, 'output').length
-              ? 'Соедините выход блока с входом Output'
-              : 'Перетащите связь между нодами · Delete удаляет выделение');
+              ? 'Соедините блок с итоговым документом'
+              : 'Соедините узлы мышью · Клавиша Delete удаляет выделенные элементы');
   return (
     <div className="editor">
       <header className="row">

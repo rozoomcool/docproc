@@ -134,7 +134,13 @@ function CardContent({ id: key, data }) {
           {output ? <FileOutput /> : whole ? <FileText /> : source ? <Boxes /> : <Sparkles />}
         </span>
         <strong className="grow clip">
-          {output ? 'Output' : whole ? 'Весь документ' : source ? 'Исходный блок' : 'Преобразование'}
+          {output
+            ? 'Итоговый документ'
+            : whole
+              ? 'Весь документ'
+              : source
+                ? 'Исходный блок'
+                : 'Преобразование'}
         </strong>
         {phase && (
           <small className={'phase ' + phase}>
@@ -144,7 +150,7 @@ function CardContent({ id: key, data }) {
         {output ? (
           <span className="index">{inputs.length}</span>
         ) : (
-          <button className="nodrag" title="Удалить ноду" onClick={() => remove([key], [])}>
+          <button className="nodrag" title="Удалить узел" onClick={() => remove([key], [])}>
             <Trash2 />
           </button>
         )}
@@ -203,10 +209,10 @@ function CardContent({ id: key, data }) {
           <Socket out />
           <button
             className="addout nodrag"
-            title="Подключить к Output"
+            title="Добавить в итоговый документ"
             onClick={() => addEdge(key, 'output', null)}
           >
-            <Plus />В Output
+            <Plus />В документ
             <ChevronRight />
           </button>
         </>
@@ -517,6 +523,7 @@ function Board(props) {
             id: e.id,
             source: e.source,
             target: e.target,
+            ariaLabel: 'Связь · ' + (rules[e.rule] || 'Прямой перенос'),
             selected: edge === e.id,
             animated: job?.state === 'running' && job.node === e.source,
             targetHandle: inputPort(e.id),
@@ -686,8 +693,13 @@ function Board(props) {
             'controls.zoomOut.ariaLabel': 'Уменьшить',
             'controls.fitView.ariaLabel': 'Показать всю схему',
             'controls.ariaLabel': 'Масштаб',
+            'handle.ariaLabel': 'Точка соединения',
+            'node.a11yDescription.keyboardDisabled':
+              'Выберите узел клавишей Enter или пробелом. Стрелки перемещают узел, Esc снимает выделение.',
+            'node.a11yDescription.ariaLiveMessage': ({ x, y }) =>
+              'Узел перемещён. Координаты — ' + x + ', ' + y,
             'node.a11yDescription.default':
-              'Enter выбирает ноду, Delete удаляет, Esc снимает выделение.',
+              'Enter выбирает узел, Delete удаляет, Esc снимает выделение.',
             'edge.a11yDescription.default': 'Двойной щелчок открывает правило связи.',
           }}
           deleteKeyCode={null}

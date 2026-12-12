@@ -195,13 +195,13 @@ export function EdgeEditor({ sheet, docs, template, edge, update, close, graph }
           ? 'Преобразование'
           : sheet.mode === 'template'
             ? heading(template?.blocks[edge.section]) || 'Выберите раздел'
-            : 'Output'}
+            : 'Итоговый документ'}
       </p>
       {from.kind === 'transform' && (
         <>
           <p>
             {shared
-              ? 'Правило меняется в ноде преобразования для всех ее выходов.'
+              ? 'Правило меняется в узле преобразования сразу для всех его выходов.'
               : 'Дополнительный этап после «' + rules[from.rule] + '».'}
           </p>
           <button className="outline" onClick={graph}>
@@ -289,11 +289,10 @@ export function Settings({ settings, save, close }) {
   return (
     <Dialog title="Настройки ИИ" close={close}>
       <p>
-        OpenAI Chat Completions. На выбранный адрес отправляются текстовые фрагменты и ключ. Прямой
-        перенос работает без ИИ.
+        На выбранный адрес отправляются фрагменты текста и ключ доступа. Прямой перенос работает без ИИ.
       </p>
       <label>
-        Адрес API
+        Адрес службы ИИ
         <input value={cfg.url} onChange={(e) => patch({ url: e.target.value, key: '' })} />
       </label>
       <label>
@@ -311,7 +310,7 @@ export function Settings({ settings, save, close }) {
         ))}
       </datalist>
       <label>
-        Ключ API
+        Ключ доступа
         <input
           type="password"
           autoComplete="off"
@@ -444,7 +443,7 @@ export function DocumentPicker({ docs, sheet, target, submit, close, onFiles }) 
     <Dialog title="Документы для преобразования" close={close}>
       <p>
         Выберите один или несколько файлов. В преобразование войдут все их блоки в порядке списка.
-        Отдельный блок можно перетащить из библиотеки прямо на ноду.
+        Отдельный блок можно перетащить из библиотеки прямо на узел преобразования.
       </p>
       <div className="row">
         <button className="outline" disabled={uploading} onClick={() => picker.current.click()}>

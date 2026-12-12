@@ -117,7 +117,7 @@ export function moveInput(s, target, edgeId, anchorId, after) {
 }
 export function connect(s, source, target, section = null, edgeId = id()) {
   if (!node(s, source) || (target !== 'output' && node(s, target)?.kind !== 'transform'))
-    throw Error('Недоступная нода');
+    throw Error('Узел недоступен');
   const pending = [target],
     seen = new Set();
   while (pending.length) {
@@ -324,7 +324,7 @@ export function restore(file, docs, template) {
       } else if (v.kind === 'transform') {
         n = { ...transformNode(v.x, v.y), ...cleanRule(v) };
         sheet.nodes.push(n);
-      } else throw Error('Неизвестный тип ноды');
+      } else throw Error('Неизвестный тип узла');
       if (!n) continue;
       n.x = v.x;
       n.y = v.y;

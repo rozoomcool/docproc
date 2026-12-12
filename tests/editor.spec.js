@@ -307,8 +307,8 @@ test('concurrent text, movement, Output order, offline edits and reconnect', asy
   await expect(page.locator('.docnode').last()).toBeInViewport();
   await expect(peer.locator('.docnode').last()).toBeInViewport();
   await Promise.all([
-    page.locator('.docnode').filter({ hasText: 'Режимы работы' }).getByText('В Output').click(),
-    peer.locator('.docnode').filter({ hasText: 'Надёжность' }).getByText('В Output').click(),
+    page.locator('.docnode').filter({ hasText: 'Режимы работы' }).getByText('В документ').click(),
+    peer.locator('.docnode').filter({ hasText: 'Надёжность' }).getByText('В документ').click(),
   ]);
   await expect(rows(peer)).toHaveCount(5);
   await expect(rows(page)).toHaveCount(5);

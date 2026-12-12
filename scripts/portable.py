@@ -76,6 +76,7 @@ def build(folder):
             "Start.cmd",
             "README.md",
             "REPORT.md",
+            "AUDIT.md",
             "supabase/setup.sql",
             "requirements.txt",
         ):
@@ -95,6 +96,7 @@ def build(folder):
             "runtime/packages/websockets/__init__.py",
             "app/graph.py",
             "app/workspace.py",
+            "app/users.py",
         ]:
             assert "DocFlow/" + item in z.namelist()
     print(dst)

@@ -1254,7 +1254,9 @@ function Editor({ project, user, back }) {
             {busy(job)
               ? job.step + ' · ' + job.done + '/' + job.total
               : job.state === 'done'
-                ? 'Документ готов'
+                ? job.warnings.length
+                  ? 'Документ готов · Проверьте замечания (' + job.warnings.length + ')'
+                  : 'Документ готов'
                 : 'Ошибка сборки'}
           </button>
         )}

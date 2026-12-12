@@ -80,3 +80,25 @@ test('idle polling and unrelated moves keep job and edge references', () => {
   assert.equal(updated[1], edges[1]);
   assert.equal(updated[0].selected, true);
 });
+
+test('transform results distinguish multiple routes, edge rules and unused nodes', () => {
+  const s = graph();
+  s.nodes.push(...['a1', 'a2', 'unused'].map((id) => ({ ...transformNode(), id })));
+  const job = {
+    id: 'one',
+    nodes: { a1: 'done', a2: 'done', output: 'done' },
+    effects: [
+      { node: 'a1', status: 'changed', section: 0 },
+      { node: 'a1', status: 'unchanged', section: 1 },
+      { node: 'a2', status: 'empty', section: 1 },
+      { node: 'a2', edge: 'e1', status: 'changed', section: 2 },
+    ],
+    warnings: [],
+  };
+  const phases = cardsFor(s, docs, null, [], job.nodes, job.effects)
+    .filter((c) => c.data.n.kind === 'transform')
+    .map((c) => c.data.phase);
+  assert.deepEqual(phases, ['partial', 'empty', 'unlinked']);
+  const jobs = [job];
+  assert.equal(shareJobs(jobs, structuredClone(jobs)), jobs);
+});

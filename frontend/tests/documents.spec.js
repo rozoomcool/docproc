@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { createServer } from 'node:http';
 import { execFileSync } from 'node:child_process';
 
 const files = ['static/samples/Техническое задание.docx', 'static/samples/Регламент.docx'];
@@ -182,4 +183,46 @@ test('the bundled test kit restores scheme A and copies selected tables and pict
   expect(doc.tables).toBe(2);
   expect(doc.figures).toBe(2);
   expect(doc.text).toMatch(/Ф001.*Ф002.*Ф003.*Ф100/);
+});
+
+test('custom instruction reaches the model and the downloaded DOCX keeps its flagged response', async ({
+  page,
+}) => {
+  const requests = [];
+  const answer = 'Сводка для проверки. Получено 987 заявок.';
+  const service = createServer(async (req, res) => {
+    let data = '';
+    for await (const chunk of req) data += chunk;
+    requests.push(JSON.parse(data).messages);
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ choices: [{ message: { content: answer } }] }));
+  });
+  await new Promise((resolve) => service.listen(0, '127.0.0.1', resolve));
+  try {
+    const t = await start(page);
+    await page.getByTitle('Настройки ИИ').click();
+    await page.locator('.ai-form select').first().selectOption('custom');
+    await page.getByLabel('Адрес службы ИИ').fill('http://127.0.0.1:' + service.address().port + '/v1');
+    await page.getByPlaceholder('Название модели').fill('test');
+    await page.getByRole('dialog').getByText('Сохранить', { exact: true }).click();
+    await page.getByLabel('Исходные файлы').setInputFiles(files[0]);
+    await page.locator('.blockRow').first().dragTo(t.locator('.cardtop'));
+    await expect(t.locator('.inrow')).toHaveCount(1);
+    const instruction = 'Напиши краткую сводку.';
+    await t.getByPlaceholder('Инструкция преобразования').fill(instruction);
+    await t.getByTitle('Добавить в итоговый документ').click();
+    await page.getByRole('dialog', { name: 'Выберите раздел' }).getByText('Введение').click();
+    await page.getByText('Сформировать документ', { exact: true }).click();
+    const doc = await result(page, 'Передать и запустить');
+    expect(requests).toHaveLength(1);
+    expect(requests[0][0].content).toContain(instruction);
+    expect(requests[0][1].content).toContain('Приложение предназначено');
+    expect(doc.text).toContain(answer);
+    await expect(t.locator('.phase')).toHaveText('Изменено');
+    await page.locator('footer').getByText('Документ готов').click();
+    await expect(page.locator('.effects')).toContainText('Преобразовать → раздел 1 · Изменено');
+    await expect(page.locator('.jobs .warn')).toContainText('Ответ ИИ вставлен');
+  } finally {
+    service.close();
+  }
 });

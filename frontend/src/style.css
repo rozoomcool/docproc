@@ -1278,6 +1278,11 @@ dialog .flags label {
 .jobs small {
   margin: 8px 0;
 }
+.jobs .effects {
+  padding-left: 1.5em;
+  line-height: 1.7;
+  font-size: 13px;
+}
 progress {
   width: 100%;
   accent-color: var(--blue);
@@ -1337,8 +1342,15 @@ progress {
     font-size: 12px;
   }
 }
-.phase.done {
+.phase.done,
+.phase.changed {
   color: #0d8061;
+}
+.phase.empty,
+.phase.unchanged,
+.phase.partial,
+.phase.unlinked {
+  color: #96550d;
 }
 .phase.error {
   color: #bb451c;

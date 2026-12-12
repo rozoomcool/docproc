@@ -46,6 +46,7 @@ export function shareJobs(prev, next) {
     return shareRecord(old, {
       ...j,
       nodes: shareRecord(old.nodes, j.nodes),
+      ...(j.effects && { effects: shareList(old.effects, j.effects, shareRecord) }),
       warnings: shareList(old.warnings, j.warnings),
     });
   });
@@ -55,8 +56,22 @@ export function shareEdges(prev, next) {
   return shareList(prev, next, shareRecord);
 }
 
-export function cardsFor(sheet, docs, template, peers, phases) {
+export const effectLabels = {
+  changed: 'Изменено',
+  partial: 'Частично',
+  unchanged: 'Без изменений',
+  empty: 'Нет текста',
+};
+
+export function cardsFor(sheet, docs, template, peers, phases, effects = []) {
   const idx = graphIndex(sheet);
+  const outcomes = new Map();
+  for (const { node, edge, status } of effects) {
+    // Rules on outgoing edges are separate steps, not the result of the node.
+    if (edge) continue;
+    const previous = outcomes.get(node);
+    outcomes.set(node, previous && previous !== status ? 'partial' : status);
+  }
   const byDoc = new Map(docs.map((d) => [d.id, d]));
   const owners = new Map();
   for (const p of peers) {
@@ -96,7 +111,10 @@ export function cardsFor(sheet, docs, template, peers, phases) {
       locked: needsTarget(sheet, template),
       template: output ? template : null,
       owner: owners.get(n.id),
-      phase: phases?.[n.id],
+      phase:
+        outcomes.get(n.id) ??
+        phases?.[n.id] ??
+        (n.kind === 'transform' && phases?.output === 'done' ? 'unlinked' : undefined),
     };
     return { id: n.id, type: 'card', position: { x, y }, data };
   }

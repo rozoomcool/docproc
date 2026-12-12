@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { api, aiSettingsForRequest, config, download, notify } from './live';
 import { deepseek, normalizeAI } from './ai';
+import { effectLabels } from './canvas';
 import {
   rules,
   heading,
@@ -699,6 +700,21 @@ export function Jobs({ jobs, pid, refresh, close, ask }) {
                   : ''}
             </p>
             {busy(j) && <progress value={j.done} max={j.total || 1} />}
+            {j.effects?.length > 0 && (
+              <ol className="effects" aria-label="Результаты преобразований">
+                {j.effects.map((effect, index) => (
+                  <li key={index}>
+                    {rules[effect.rule]}
+                    {effect.edge ? ' на связи' : ''} → раздел {effect.section + 1}
+                    {' · '}
+                    <b className={'phase ' + effect.status}>{effectLabels[effect.status]}</b>
+                    {effect.status === 'empty'
+                      ? ' · ИИ не вызывался'
+                      : ' · ' + effect.before + ' → ' + effect.after + ' знаков'}
+                  </li>
+                ))}
+              </ol>
+            )}
             {j.warnings.map((w) => (
               <p className="warn" key={w}>
                 {w}

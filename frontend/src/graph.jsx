@@ -52,12 +52,20 @@ import {
 } from './model';
 import { Flags, Rule, DocumentPicker, ConnectionPicker } from './dialogs';
 import { notify } from './live';
-import { cardsFor, syncCards, sameFields, shareEdges } from './canvas';
+import { cardsFor, syncCards, sameFields, shareEdges, effectLabels } from './canvas';
 import { useHandler } from './hooks';
 import { inputPort, InputRow, InputList } from './inputs';
 import { arrange, cable, corridors } from './layout';
 
 const Context = createContext(null);
+const phaseLabels = {
+  ...effectLabels,
+  queued: 'Ожидание',
+  running: 'В работе',
+  error: 'Ошибка',
+  done: 'Готово',
+  unlinked: 'Не подключено',
+};
 const colors = ['#008671', '#db5b24', '#ae40c8', '#4261e1', '#bb4079'];
 export const color = (p) => colors[(p.client?.charCodeAt(0) || 0) % colors.length];
 function Socket({ out = false, sid, title }) {
@@ -152,7 +160,9 @@ function CardContent({ id: key, data }) {
         </strong>
         {phase && (
           <small className={'phase ' + phase}>
-            {{ queued: 'Ожидание', running: 'В работе', error: 'Ошибка', done: 'Готово' }[phase]}
+            {phase === 'done' && n.kind === 'transform' && n.rule === 'direct'
+              ? 'Без ИИ'
+              : phaseLabels[phase]}
           </small>
         )}
         {output ? (
@@ -431,8 +441,8 @@ function PeerLayer({ stream, sheetId }) {
 }
 function useCards(sheet, docs, template, peers, job, stream, flow) {
   const models = useMemo(
-    () => cardsFor(sheet, docs, template, peers, job?.nodes),
-    [sheet, docs, template, peers, job?.nodes],
+    () => cardsFor(sheet, docs, template, peers, job?.nodes, job?.effects),
+    [sheet, docs, template, peers, job?.nodes, job?.effects],
   );
   const last = useRef(models);
   const remote = useRef(new Map());

@@ -12,8 +12,18 @@ import {
   Table2,
   Image,
 } from 'lucide-react';
-import { api, download, notify } from './live';
-import { rules, heading, block, node, sources, editText, mergeText, graphIndex } from './model';
+import { api, config, download, notify } from './live';
+import {
+  rules,
+  heading,
+  block,
+  node,
+  sources,
+  editText,
+  mergeText,
+  graphIndex,
+  assignSection,
+} from './model';
 
 export function Dialog({ title, close, children, locked = false }) {
   const ref = useRef();
@@ -164,10 +174,135 @@ export function Rule({ value, patch, focus = () => {} }) {
     </>
   );
 }
+export function ConnectionPicker({ sheet, docs, template, choice, close, submit, addBlock, editEdge }) {
+  const [query, search] = useState('');
+  const [limit, more] = useState(60);
+  const pickSection = choice.source != null;
+  const [file, setFile] = useState(!pickSection && !sheet.nodes.length ? docs[0]?.id : '');
+  const doc = docs.find((d) => d.id === file);
+  const title = pickSection ? 'Выберите раздел' : 'Добавить блок в раздел';
+  const filter = query.trim().toLowerCase();
+  const options =
+    pickSection || doc
+      ? (doc || template).blocks.map((b, index) => ({ value: index, label: heading(b) }))
+      : sheet.nodes.map((n) => ({
+          value: n.id,
+          label: n.kind === 'transform' ? rules[n.rule] : heading(block(n, docs)),
+          detail:
+            n.kind === 'transform'
+              ? n.instruction
+              : n.kind === 'block'
+                ? docs.find((d) => d.id === n.doc)?.name
+                : 'Весь документ',
+        }));
+  const matches = options.filter((o) =>
+    (o.label + ' ' + (o.detail || '')).toLowerCase().includes(filter),
+  );
+  const index = graphIndex(sheet);
+  const linked = new Map();
+  let whole = false;
+  const incoming = pickSection ? sources(sheet, choice.source, index) : [];
+  for (const e of index.inputs.get('output') || []) {
+    if (pickSection) {
+      if (
+        e.source === choice.source ||
+        sources(sheet, e.source, index).some((n) =>
+          incoming.some(
+            (m) =>
+              n.doc === m.doc && (n.kind === 'document' || m.kind === 'document' || n.block === m.block),
+          ),
+        )
+      )
+        linked.set(e.section, e.id);
+    } else if (e.section === choice.section) {
+      if (!doc) linked.set(e.source, e.id);
+      else
+        for (const n of sources(sheet, e.source, index)) {
+          if (n.doc !== doc.id) continue;
+          if (n.kind === 'document') whole = e.id;
+          else linked.set(n.block, e.id);
+        }
+    }
+  }
+  return (
+    <Dialog title={title} close={close}>
+      <p>{pickSection ? template.name : heading(template.blocks[choice.section])}</p>
+      {!pickSection && (
+        <select
+          aria-label="Источник блока"
+          value={doc?.id || ''}
+          onChange={(ev) => {
+            setFile(ev.target.value);
+            search('');
+            more(60);
+          }}
+        >
+          <option value="">Узлы на холсте</option>
+          {docs.map((d) => (
+            <option key={d.id} value={d.id}>
+              {d.name}
+            </option>
+          ))}
+        </select>
+      )}
+      <input
+        autoFocus
+        aria-label="Поиск"
+        placeholder={pickSection ? 'Найти раздел' : 'Найти блок'}
+        value={query}
+        onChange={(ev) => {
+          search(ev.target.value);
+          more(60);
+        }}
+      />
+      <div className="doc-options connection-options">
+        {matches.slice(0, limit).map((o) => (
+          <button
+            key={o.value}
+
+            onClick={() => {
+              if (whole || linked.has(o.value)) {
+                close();
+                editEdge(whole || linked.get(o.value));
+                return;
+              }
+              if (doc) addBlock(doc.id, o.value);
+              else submit(choice.source ?? o.value, choice.section ?? o.value);
+              close();
+            }}
+          >
+            {pickSection && <span className="index">{o.value + 1}</span>}
+            <span className="grow">
+              {o.label}
+              {o.detail && <small className="input-detail clip">{o.detail}</small>}
+            </span>
+            {(whole || linked.has(o.value)) && <small>Открыть правило</small>}
+          </button>
+        ))}
+        {matches.length > limit && <button onClick={() => more(limit + 60)}>Показать ещё</button>}
+        {!matches.length && (
+          <p className="pad">
+            {!docs.length && !options.length
+              ? 'Добавьте исходный DOCX в колонке «Документы».'
+              : 'Совпадений нет'}
+          </p>
+        )}
+      </div>
+    </Dialog>
+  );
+}
 export function EdgeEditor({ sheet, docs, template, edge, update, close, graph }) {
   const from = node(sheet, edge.source);
+  const taken = new Set(
+    sheet.edges
+      .filter((e) => e.id !== edge.id && e.source === edge.source && e.target === 'output')
+      .map((e) => e.section),
+  );
   const [edits, setEdits] = useState({});
-  const shared = from.kind === 'transform' && edge.rule === 'direct';
+  const shared =
+    from.kind === 'transform' &&
+    edge.rule === 'direct' &&
+    sheet.edges.filter((e) => e.source === from.id).length === 1;
   const rule = shared ? from : edge;
   const draft = {
     ...edge,
@@ -194,14 +329,14 @@ export function EdgeEditor({ sheet, docs, template, edge, update, close, graph }
         {edge.target !== 'output'
           ? 'Преобразование'
           : sheet.mode === 'template'
-            ? heading(template?.blocks[edge.section]) || 'Выберите раздел'
+            ? heading(template?.blocks[draft.section]) || 'Выберите раздел'
             : 'Итоговый документ'}
       </p>
       {from.kind === 'transform' && (
         <>
           <p>
             {shared
-              ? 'Правило меняется в узле преобразования сразу для всех его выходов.'
+              ? 'Правило меняется в связанном узле преобразования.'
               : 'Дополнительный этап после «' + rules[from.rule] + '».'}
           </p>
           <button className="outline" onClick={graph}>
@@ -213,12 +348,15 @@ export function EdgeEditor({ sheet, docs, template, edge, update, close, graph }
       <Flags value={draft} meta={counts} patch={patch} />
       {sheet.mode === 'template' && edge.target === 'output' && (
         <select
+          aria-label="Раздел итогового документа"
           value={draft.section ?? ''}
-          onChange={(e) => patch({ section: e.target.value === '' ? null : Number(e.target.value) })}
+          onChange={(e) => patch({ section: Number(e.target.value) })}
         >
-          <option value="">Назначить раздел</option>
+          <option disabled value="">
+            Назначить раздел
+          </option>
           {template?.blocks.map((b, i) => (
-            <option key={i} value={i}>
+            <option key={i} value={i} disabled={taken.has(i)}>
               {heading(b)}
             </option>
           ))}
@@ -238,6 +376,9 @@ export function EdgeEditor({ sheet, docs, template, edge, update, close, graph }
         <button onClick={close}>Отмена</button>
         <button
           className="primary"
+          disabled={
+            sheet.mode === 'template' && edge.target === 'output' && !template?.blocks[draft.section]
+          }
           onClick={() => {
             if (draft.rule === 'custom' && !draft.instruction?.trim())
               return notify('Введите правило преобразования');
@@ -245,9 +386,14 @@ export function EdgeEditor({ sheet, docs, template, edge, update, close, graph }
               const t = s.edges.find((e) => e.id === edge.id);
               if (!t) throw Error('Связь уже удалена');
               const r = shared ? node(s, t.source) : t;
-              const { rule, instruction, ytext, ...overrides } = edits;
+              const { rule, instruction, ytext, section, ...overrides } = edits;
+              if (section != null) assignSection(s, t, section);
               if (rule) r.rule = rule;
               if (ytext) Object.assign(r, mergeText(r, { instruction, ytext }));
+              if (r.rule !== 'custom') {
+                r.instruction = '';
+                r.ytext = '';
+              }
               Object.assign(t, overrides);
             });
             close();
@@ -259,97 +405,222 @@ export function EdgeEditor({ sheet, docs, template, edge, update, close, graph }
     </Dialog>
   );
 }
-export function Settings({ settings, save, close }) {
+const presets = [
+  ['Ollama на этом компьютере', 'http://127.0.0.1:11434/v1', 'qwen3:8b'],
+  ['OpenAI', 'https://api.openai.com/v1'],
+  ['DeepSeek', 'https://api.deepseek.com/v1'],
+  ['OpenRouter', 'https://openrouter.ai/api/v1'],
+  ['Zukko', 'https://api.zukko.pro/v1'],
+];
+export function Settings({ settings, save, close, storageKey }) {
   const [cfg, set] = useState(settings),
-    [remember, keep] = useState(!!localStorage.aiKey),
+    [remember, keep] = useState(
+      !!localStorage.getItem(storageKey + '-key') || (!config.server && !!localStorage.aiKey),
+    ),
     [models, setModels] = useState([]),
     [status, info] = useState(''),
-    [ok, check] = useState(false);
+    [warning, warn] = useState(''),
+    [ok, check] = useState(null),
+    [busy, loading] = useState(false);
+  const server = cfg.provider === 'server',
+    choices = config.server ? presets.slice(1) : presets;
+  const [choice, choose] = useState(
+    server ? 'server' : choices.find((p) => p[1] === cfg.url)?.[1] || 'custom',
+  );
+  const valid = !!(server ? config.ai_host : cfg.url.trim());
   function patch(v) {
-    set({ ...cfg, ...v });
-    check(false);
+    set((prev) => ({ ...prev, ...v }));
+    check(null);
     info('');
+    warn('');
+  }
+  function switchService(value) {
+    choose(value);
+    setModels([]);
+    keep(false);
+    const item = choices.find((p) => p[1] === value);
+    patch(
+      value === 'server'
+        ? { provider: 'server', url: '', model: config.model, key: '', no_thinking: config.no_thinking }
+        : {
+            provider: 'personal',
+            url: item?.[1] || '',
+            model: item?.[2] || '',
+            key: '',
+            no_thinking: true,
+          },
+    );
   }
   async function test(list) {
+    loading(true);
     info('Подключение…');
+    warn('');
+    check(null);
     try {
       const result = await api(list ? 'models' : 'test', cfg);
       if (list) {
         setModels(result);
-        info('Доступно моделей · ' + result.length);
+        if (result.length && !result.includes(cfg.model)) set((prev) => ({ ...prev, model: result[0] }));
+        info(
+          result.length
+            ? 'Доступно моделей · ' + result.length
+            : 'Список пуст. Введите название модели вручную.',
+        );
       } else {
-        info(result.answer);
+        info(
+          'Ответ модели · ' +
+            result.answer +
+            (result.reasoning && !cfg.no_thinking ? ' · Рассуждения подтверждены' : ''),
+        );
+        warn(result.warning || '');
         check(true);
       }
     } catch (e) {
-      info(e.message);
+      warn(e.message);
+      info('');
       check(false);
+    } finally {
+      loading(false);
     }
+  }
+  function apply() {
+    const { key, ...data } = cfg;
+    localStorage.setItem(
+      storageKey,
+      JSON.stringify({ ...data, url: data.url.trim(), model: data.model.trim() }),
+    );
+    localStorage.removeItem(storageKey + '-key');
+    if (!config.server) {
+      localStorage.removeItem('aiKey');
+      sessionStorage.removeItem('aiKey');
+    }
+    if (!server && remember && key) localStorage.setItem(storageKey + '-key', key);
+    save({ ...data, key: server ? '' : key, url: data.url.trim(), model: data.model.trim() }, ok);
+    close();
   }
   return (
     <Dialog title="Настройки ИИ" close={close}>
-      <p>
-        На выбранный адрес отправляются фрагменты текста и ключ доступа. Прямой перенос работает без ИИ.
-      </p>
-      <label>
-        Адрес службы ИИ
-        <input value={cfg.url} onChange={(e) => patch({ url: e.target.value, key: '' })} />
-      </label>
-      <label>
-        Модель
+      <fieldset className="ai-form" disabled={busy}>
+        <label>
+          Подключение
+          <select value={choice} onChange={(e) => switchService(e.target.value)}>
+            {config.server && (
+              <option value="server">Сервер команды · {config.ai_host || 'не настроен'}</option>
+            )}
+            {choices.map(([name, url]) => (
+              <option key={url} value={url}>
+                {name}
+              </option>
+            ))}
+            <option value="custom">Свой адрес · совместимый с OpenAI</option>
+          </select>
+        </label>
+        {server ? (
+          <small>
+            Используются адрес и ключ сервера. Модель и режим рассуждений можно выбрать для себя.
+          </small>
+        ) : (
+          <>
+            <label>
+              Адрес службы ИИ
+              <input
+                type="url"
+                autoComplete="off"
+                placeholder="https://…/v1"
+                value={cfg.url}
+                onChange={(e) => {
+                  choose('custom');
+                  setModels([]);
+                  keep(false);
+                  patch({ url: e.target.value, key: '' });
+                }}
+              />
+            </label>
+            {config.server && choice === 'custom' && (
+              <small>Нужен адрес HTTPS из списка разрешённых доменов сервера (AI_HOSTS).</small>
+            )}
+            <label>
+              Ключ доступа
+              <input
+                type="password"
+                autoComplete="off"
+                value={cfg.key}
+                placeholder="Если требуется"
+                onChange={(e) => {
+                  setModels([]);
+                  patch({ key: e.target.value });
+                }}
+              />
+            </label>
+            <label>
+              <input type="checkbox" checked={remember} onChange={(e) => keep(e.target.checked)} />{' '}
+              Запомнить ключ в этом браузере
+            </label>
+            {config.server && !window.isSecureContext && (
+              <small className="warn">
+                Соединение с приложением по HTTP. Для передачи личного ключа используйте HTTPS.
+              </small>
+            )}
+          </>
+        )}
         <div className="row">
-          <input list="models" value={cfg.model} onChange={(e) => patch({ model: e.target.value })} />
-          <button className="outline" onClick={() => test(true)}>
-            Список
+          <label className="grow">
+            Модель
+            <input
+              value={cfg.model}
+              placeholder="Название модели"
+              onChange={(e) => patch({ model: e.target.value })}
+            />
+          </label>
+          <button className="outline" disabled={!valid} onClick={() => test(true)}>
+            Список моделей
           </button>
         </div>
-      </label>
-      <datalist id="models">
-        {models.map((m) => (
-          <option key={m}>{m}</option>
-        ))}
-      </datalist>
-      <label>
-        Ключ доступа
-        <input
-          type="password"
-          autoComplete="off"
-          value={cfg.key}
-          onChange={(e) => patch({ key: e.target.value })}
-        />
-      </label>
-      <label>
-        <input type="checkbox" checked={remember} onChange={(e) => keep(e.target.checked)} /> Запомнить
-        ключ в этом браузере
-      </label>
-      <label>
-        <input
-          type="checkbox"
-          checked={cfg.no_thinking}
-          onChange={(e) => patch({ no_thinking: e.target.checked })}
-        />{' '}
-        Отключить рассуждения, если модель поддерживает
-      </label>
-      {status && <p>{status}</p>}
-      <div className="row end">
-        <button className="outline" onClick={() => test(false)}>
-          Проверить подключение
-        </button>
-        <button
-          className="primary"
-          onClick={() => {
-            const { key, ...data } = cfg;
-            localStorage.settings = JSON.stringify(data);
-            localStorage.removeItem('aiKey');
-            sessionStorage.removeItem('aiKey');
-            if (remember) localStorage.aiKey = key;
-            save(cfg, ok);
-            close();
-          }}
-        >
-          Сохранить
-        </button>
-      </div>
+        {!!models.length && (
+          <label>
+            Доступные модели
+            <select
+              value={models.includes(cfg.model) ? cfg.model : ''}
+              onChange={(e) => patch({ model: e.target.value })}
+            >
+              <option value="" disabled>
+                Выберите модель
+              </option>
+              {models.map((m) => (
+                <option key={m} value={m}>
+                  {m}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+        <label>
+          <input
+            type="checkbox"
+            checked={!cfg.no_thinking}
+            onChange={(e) => patch({ no_thinking: !e.target.checked })}
+          />{' '}
+          Режим рассуждений
+        </label>
+        <small>
+          При отказе модели от переключения запрос повторится в её обычном режиме. Прямой перенос
+          работает без ИИ.
+        </small>
+        {status && <p role="status">{status}</p>}
+        {warning && (
+          <p className="warn" role="alert">
+            {warning}
+          </p>
+        )}
+        <div className="row end">
+          <button className="outline" disabled={!valid || !cfg.model.trim()} onClick={() => test(false)}>
+            Проверить подключение
+          </button>
+          <button className="primary" disabled={!valid || !cfg.model.trim()} onClick={apply}>
+            Сохранить
+          </button>
+        </div>
+      </fieldset>
     </Dialog>
   );
 }
@@ -409,7 +680,7 @@ export function Jobs({ jobs, pid, refresh, close, ask }) {
               {j.state === 'queued'
                 ? ' №' + j.position
                 : j.total
-                  ? ' · ' + j.done + ' / ' + j.total
+                  ? ' · Фрагменты ' + j.done + ' / ' + j.total
                   : ''}
             </p>
             {busy(j) && <progress value={j.done} max={j.total || 1} />}

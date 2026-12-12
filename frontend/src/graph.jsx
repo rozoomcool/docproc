@@ -35,12 +35,12 @@ import {
   Trash2,
   Scan,
   ChevronRight,
-  Link2,
 } from 'lucide-react';
 import {
   node,
   heading,
   connect,
+  matchingOutput,
   id,
   mergeText,
   rules,
@@ -48,8 +48,9 @@ import {
   blockNode,
   documentNode,
   attachSources,
+  targetHint,
 } from './model';
-import { Flags, Rule, DocumentPicker } from './dialogs';
+import { Flags, Rule, DocumentPicker, ConnectionPicker } from './dialogs';
 import { notify } from './live';
 import { cardsFor, syncCards, sameFields, shareEdges } from './canvas';
 import { useHandler } from './hooks';
@@ -70,22 +71,23 @@ function Socket({ out = false, sid, title }) {
   );
 }
 function CardContent({ id: key, data }) {
-  const { update, pick, modal, addEdge, remove, editEdge, presence, chooseDocs } = useContext(Context);
-  const { n, meta, docName, inputs, mode, template, owner, phase } = data;
+  const { update, pick, modal, addEdge, remove, editEdge, presence, chooseDocs, chooseSource } =
+    useContext(Context);
+  const { n, meta, docName, inputs, mode, template, owner, phase, legacy, locked } = data;
   const whole = n.kind === 'document',
     source = whole || n.kind === 'block',
     output = key === 'output',
     templ = mode === 'template',
-    bySection = templ && !!template;
+    bySection = templ && !locked;
   const sections = useMemo(() => {
     const groups = new Map();
     if (bySection)
-      inputs.forEach((e, i) => {
+      inputs.forEach((e) => {
         if (!groups.has(e.section)) groups.set(e.section, []);
-        groups.get(e.section).push({ e, i });
+        groups.get(e.section).push(e);
       });
     return groups;
-  }, [bySection, inputs]);
+  }, [bySection, inputs, template]);
   // React Flow batches size measurements for the whole graph. Only a
   // redistribution of ports at the same total height needs an explicit refresh.
   const updateInternals = useUpdateNodeInternals();
@@ -99,6 +101,10 @@ function CardContent({ id: key, data }) {
       const t = node(s, key);
       if (!t) return;
       Object.assign(t, p.ytext ? mergeText(t, p) : p);
+      if (t.rule !== 'custom') {
+        t.instruction = '';
+        t.ytext = '';
+      }
     });
   }
   function unlink(e) {
@@ -197,7 +203,7 @@ function CardContent({ id: key, data }) {
           )}
           <div className="next-input">
             <Socket sid="append" title="Подключить ещё один вход" />
-            <button className="add-documents nodrag" onClick={() => chooseDocs(key)}>
+            <button className="add-documents nodrag" disabled={locked} onClick={() => chooseDocs(key)}>
               <Plus />
               Добавить документы
             </button>
@@ -211,6 +217,7 @@ function CardContent({ id: key, data }) {
           <Socket out />
           <button
             className="addout nodrag"
+            disabled={locked}
             title="Добавить в итоговый документ"
             onClick={() => addEdge(key, 'output', null)}
           >
@@ -221,79 +228,104 @@ function CardContent({ id: key, data }) {
       )}
       {output && (
         <>
-          <select
-            aria-label="Способ сборки"
-            className="nodrag"
-            value={mode}
-            onChange={(e) => {
-              const mode = e.target.value;
-              update((s) => (s.mode = mode));
-            }}
-          >
-            <option value="new">Новый документ</option>
-            <option value="template">Заполнить DOCX</option>
-          </select>
-          {templ && (
-            <button className="outline clip wide nodrag" onClick={pick}>
-              <Replace />
-              {template?.name || 'Загрузить итоговый DOCX'}
+          {(templ || !template) && (
+            <button
+              className={'wide nodrag ' + (locked ? 'choose-target' : 'outline')}
+              onClick={pick}
+              title={
+                locked ? 'Выбрать итоговый документ' : 'Заменить итоговый документ · ' + template.name
+              }
+            >
+              {locked ? (
+                <>
+                  <FileOutput />
+                  Выбрать итоговый документ
+                </>
+              ) : (
+                <>
+                  <Replace />
+                  <span className="clip">{template.name}</span>
+                </>
+              )}
             </button>
           )}
-          {!bySection && inputs.length > 0 && (
-            <>
-              <div className="order-heading">{templ ? 'Порядок блоков' : 'Порядок в документе'}</div>
-              <InputList
-                target={key}
-                inputs={inputs}
-                update={update}
-                editEdge={editEdge}
-                unlink={unlink}
-              />
-            </>
+          {locked && (
+            <p className="target-hint">
+              Загрузите DOCX с заголовками. После этого можно добавлять блоки в его разделы.
+            </p>
           )}
-          {templ &&
-            template?.blocks.map((b, i) => {
+          {bySection && (
+            <label className="output-sort nodrag">
+              Порядок блоков
+              <select
+                aria-label="Порядок блоков"
+                value={legacy ? 'source' : 'manual'}
+                onChange={(ev) => {
+                  const manual = ev.target.value === 'manual';
+                  update((s) => {
+                    s.manual_order = manual;
+                  }, manual);
+                }}
+              >
+                <option value="source">По исходникам</option>
+                <option value="manual">Вручную</option>
+              </select>
+            </label>
+          )}
+          {bySection &&
+            template.blocks.map((b, i) => {
               const items = sections.get(i) || [];
+              const label = heading(b);
               return (
-                <div className="section" key={i}>
+                <div
+                  className="section"
+                  key={i}
+                  data-section={i}
+                  onDragOver={(ev) => {
+                    if (ev.dataTransfer.types.includes('application/x-docproc'))
+                      ev.currentTarget.classList.add('receiving');
+                  }}
+                  onDragLeave={(ev) => ev.currentTarget.classList.remove('receiving')}
+                  onDrop={(ev) => ev.currentTarget.classList.remove('receiving')}
+                >
                   <div className="row">
-                    <Socket sid={'section-' + i} title={'Подключить к разделу «' + heading(b) + '»'} />
-                    <b className="grow clip" title={heading(b)}>
-                      {heading(b)}
+                    <b className="grow clip" title={label}>
+                      {label}
                     </b>
-                    {items.length > 1 && <span className="index">{items.length}</span>}
+                    {items.length > 0 && <span className="index">{items.length}</span>}
                   </div>
-                  {items.map(({ e, i }) => row(e, i))}
+                  {items.length > 0 && (
+                    <InputList
+                      target="output"
+                      inputs={items}
+                      sectionLabel={label}
+                      update={update}
+                      editEdge={editEdge}
+                      unlink={unlink}
+                    />
+                  )}
+                  <div className="next-input">
+                    <Socket sid={'section-' + i} title={'Подключить к разделу «' + label + '»'} />
+                    <button
+                      className="next-label nodrag"
+                      onClick={(ev) => chooseSource(i, ev)}
+                      aria-label={'Добавить блок в раздел «' + label + '»'}
+                    >
+                      <Plus />
+                      {items.length && !legacy ? 'Добавить в конец раздела' : 'Добавить блок'}
+                    </button>
+                  </div>
                 </div>
               );
             })}
           {bySection && inputs.some((e) => e.section == null) && (
             <p className="warn">Нажмите на название блока и выберите раздел</p>
           )}
-          {bySection && inputs.map((e, i) => e.section == null && row(e, i))}
-          <div className="next-input">
-            <Socket sid="append" title={bySection ? 'Подключить без раздела' : 'Добавить в конец'} />
-            {inputs.length ? (
-              <div className="next-label">
-                <Plus /> {bySection ? 'Подключить без раздела' : 'Добавить в конец'}
-              </div>
-            ) : (
-              <div className="emptyoutput">
-                <Link2 />
-                Подключите блок или результат преобразования
-              </div>
-            )}
-          </div>
-          {bySection && <small>Порядок задан разделами DOCX и исходниками</small>}
-          {!bySection && inputs.length > 1 && (
+          {bySection && inputs.filter((e) => e.section == null).map(row)}
+          {(!templ ? inputs.length > 1 : [...sections.values()].some((list) => list.length > 1)) && (
             <small>
               <GripVertical />
               Перетащите строку или измените номер
-            </small>
-          )}
-          {templ && !template && inputs.length > 0 && (
-            <small>
-              Для сборки в этом порядке выберите «Новый документ». Шаблон задаст свой порядок разделов.
             </small>
           )}
         </>
@@ -439,16 +471,36 @@ function useCards(sheet, docs, template, peers, job, stream, flow) {
 const fitOptions = { padding: { x: 0.15, top: '88px', bottom: 0.15 }, maxZoom: 1 };
 
 function Board(props) {
-  const { sheet, docs, template, update, peers, presence, editEdge, project, job, stream, flush } =
-    props;
+  const {
+    sheet,
+    docs,
+    template,
+    update,
+    peers,
+    presence,
+    editEdge,
+    project,
+    job,
+    stream,
+    flush,
+    locked,
+  } = props;
   const flow = useReactFlow();
   const nodes = useCards(sheet, docs, template, peers, job, stream, flow);
   const selection = useRef([]);
   const [edge, setEdge] = useState(null);
   const [picker, chooseDocs] = useState(null);
+  const [choice, choose] = useState(null);
+  useEffect(() => {
+    choose(null);
+    if (locked) chooseDocs(null);
+  }, [sheet.template, sheet.mode, locked]);
   const host = useRef();
   const viewKey = 'view:' + project + ':' + sheet.id;
   const saved = useMemo(() => JSON.parse(localStorage.getItem(viewKey) || 'null'), [viewKey]);
+  function tallOutput() {
+    return flow.getNode('output')?.measured?.height > 2 * host.current.clientHeight;
+  }
   function initialView(instance) {
     if (saved) return;
     if (!sheet.nodes.length) {
@@ -456,7 +508,9 @@ function Board(props) {
       const zoom = Math.min(1, width / 1060);
       instance.setViewport({
         x: width - (sheet.x + 350) * zoom,
-        y: height / 2 - (sheet.y + 120) * zoom,
+        y:
+          (sheet.mode === 'template' ? Math.min(108, height / 4) : height / 2 - 120 * zoom) -
+          sheet.y * zoom,
         zoom,
       });
     } else {
@@ -485,7 +539,20 @@ function Board(props) {
     }
   }
   useEffect(() => {
-    const fit = () => requestAnimationFrame(() => flow.fitView(fitOptions));
+    // Fitting hundreds of headings would center the view far below the new block.
+    const fit = (event) =>
+      requestAnimationFrame(() => {
+        if (!host.current) return;
+        const source = flow.getNode(event.detail);
+        if (!source || !tallOutput()) return flow.fitView(fitOptions);
+        const { width, height } = host.current.getBoundingClientRect();
+        const zoom = Math.min(1, width / 1060, height / 620);
+        flow.setViewport({
+          x: 38 - source.position.x * zoom,
+          y: 112 - source.position.y * zoom,
+          zoom,
+        });
+      });
     window.addEventListener('fit-local', fit);
     return () => window.removeEventListener('fit-local', fit);
   }, []);
@@ -504,11 +571,10 @@ function Board(props) {
     presence({ selected: null });
   }
   function addEdge(source, target, section) {
-    if (target === 'output' && section != null) {
-      const match = sheet.edges.find(
-        (e) => e.target === target && e.section === section && e.source === source,
-      );
-      if (match) return editEdge(match.id);
+    if (locked) return notify(targetHint);
+    if (target === 'output' && sheet.mode === 'template') {
+      if (section == null) return choose({ source });
+      if (!template.blocks[section]) return notify('Раздел не найден');
     }
     const key = id();
     const existing = connect({ ...sheet, edges: [...sheet.edges] }, source, target, section, key);
@@ -516,18 +582,21 @@ function Board(props) {
     update((s) => connect(s, source, target, section, key));
   }
   function add(n) {
+    if (locked) return notify(targetHint);
     update((s) => {
       if (!s.nodes.some((v) => v.id === n.id)) s.nodes.push(structuredClone(n));
     });
   }
   function attach(target, additions) {
+    if (locked) return notify(targetHint);
     update(attachSources(target, additions));
     // React Flow measures newly inserted sources on the next layout pass.
     // Fit a small graph as a whole, but keep a large one near this transform.
     requestAnimationFrame(() =>
       requestAnimationFrame(async () => {
         if (!host.current) return;
-        const focus = sheet.nodes.length > 25 ? [{ id: target }, ...additions] : undefined;
+        const focus =
+          sheet.nodes.length > 25 || tallOutput() ? [{ id: target }, ...additions] : undefined;
         await flow.fitView({ ...fitOptions, nodes: focus });
         if (host.current) localStorage.setItem(viewKey, JSON.stringify(flow.getViewport()));
       }),
@@ -535,8 +604,11 @@ function Board(props) {
   }
   function dropSource(ev) {
     ev.preventDefault();
+    if (ev.dataTransfer.files.length && ev.target.closest('.output'))
+      return props.onTarget([...ev.dataTransfer.files]);
     const payload = ev.dataTransfer.getData('application/x-docproc');
     if (!payload) return;
+    if (locked) return notify(targetHint);
     try {
       const { doc, index, whole } = JSON.parse(payload);
       const file = docs.find((d) => d.id === doc);
@@ -546,6 +618,13 @@ function Board(props) {
       const n = whole
         ? documentNode(doc, p.x - 90, p.y - 25)
         : blockNode(doc, index, p.x - 90, p.y - 25);
+      if (sheet.mode === 'template' && ev.target.closest('.output')) {
+        const section = Number(ev.target.closest('[data-section]')?.dataset.section);
+        if (!template.blocks[section]) return notify('Перетащите блок в конкретный раздел');
+        const existing = matchingOutput(sheet, [n], section);
+        if (existing) return editEdge(existing.id);
+        return update(attachSources('output', [n], section, p.y - 90));
+      }
       const target = ev.target.closest('.transform')?.closest('.react-flow__node')?.dataset.id;
       if (!target) return add(n);
       const existing = sheet.edges.find((e) => {
@@ -650,6 +729,7 @@ function Board(props) {
     update: useHandler(update),
     pick: useHandler(props.pick),
     chooseDocs,
+    chooseSource: useHandler((section, ev) => choose({ section, y: point(ev).y - 90 })),
     modal: props.modal,
     addEdge: useHandler(addEdge),
     remove: useHandler(remove),
@@ -696,6 +776,23 @@ function Board(props) {
   });
   return (
     <Context.Provider value={handlers.current}>
+      {choice &&
+        template &&
+        !locked &&
+        (choice.source != null ? byId.has(choice.source) : template.blocks[choice.section]) && (
+          <ConnectionPicker
+            choice={choice}
+            editEdge={editEdge}
+            sheet={sheet}
+            template={template}
+            docs={docs}
+            close={() => choose(null)}
+            addBlock={(doc, index) =>
+              update(attachSources('output', [blockNode(doc, index)], choice.section, choice.y))
+            }
+            submit={(source, section) => addEdge(source, 'output', section)}
+          />
+        )}
       {picker && byId.has(picker) && (
         <DocumentPicker
           docs={docs}
@@ -724,7 +821,7 @@ function Board(props) {
         onDrop={dropSource}
       >
         <div className="floatbar">
-          <button onClick={addTransform}>
+          <button onClick={addTransform} disabled={locked} title={locked ? targetHint : undefined}>
             <Plus />
             <Sparkles />
             Преобразование

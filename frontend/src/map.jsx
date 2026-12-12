@@ -117,8 +117,9 @@ export function Mapping({
     const outputs = ordered(sheet, docs, index);
     const counts = new Map();
     const links = outputs.flatMap((e) => {
-      counts.set(e.section, (counts.get(e.section) || 0) + 1);
-      return sources(sheet, e.source, index).map((n) => ({
+      const origins = sources(sheet, e.source, index);
+      counts.set(e.section, (counts.get(e.section) || 0) + origins.length);
+      return origins.map((n) => ({
         e,
         n,
         key: n.kind === 'document' ? n.doc : n.doc + ':' + n.block,
@@ -170,9 +171,21 @@ export function Mapping({
               (origin.kind === 'transform' ? ' · узел' : '') +
               ((e.tables ?? n.tables) === false ? ' −▦' : '') +
               ((e.figures ?? n.figures) === false ? ' −▧' : '');
-            const y = (a + b) / 2,
-              show = e.id === edge || !slots.some((t) => Math.abs(t - y) < 24);
-            if (show) slots.push(y);
+            const mid = (a + b) / 2;
+            let y = mid;
+            for (let step = 0; step <= Math.ceil(rect.height / 12); step++) {
+              const candidate = mid + Math.ceil(step / 2) * (step % 2 ? -25 : 25);
+              if (
+                candidate >= 12 &&
+                candidate <= rect.height - 12 &&
+                slots.every((t) => Math.abs(t - candidate) >= 24)
+              ) {
+                y = candidate;
+                break;
+              }
+            }
+            const show = true;
+            slots.push(y);
             return {
               e,
               key,
@@ -182,7 +195,7 @@ export function Mapping({
               y,
               w,
               b,
-              d: 'M0 ' + a + ' C' + w * 0.48 + ' ' + a + ' ' + w * 0.52 + ' ' + b + ' ' + w + ' ' + b,
+              d: `M0 ${a} C${w * 0.24} ${a} ${w * 0.26} ${y} ${w / 2} ${y} S${w * 0.76} ${b} ${w} ${b}`,
               dash: dashed || end,
             };
           }),
@@ -368,6 +381,7 @@ export function Mapping({
               >
                 <i />
                 <span className="grow clip">{heading(b)}</span>
+                <Details b={b} />
                 {total > 1 && <span className="index">{total}</span>}
               </button>
             );

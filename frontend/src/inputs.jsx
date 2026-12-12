@@ -55,14 +55,14 @@ export function InputRow({ edge, index, editEdge, unlink, children }) {
 
 // Keep the gesture local. The ports and the document only move on drop.
 // All rows have the same height, so one measurement also accounts for zoom.
-export function InputList({ target, inputs, update, ...actions }) {
+export function InputList({ target, inputs, update, sectionLabel, ...actions }) {
   const drag = useRef(null);
   const count = inputs.length;
   function move(from, to) {
     if (from === to || !inputs[to]) return;
     const id = inputs[from].id,
       anchor = inputs[to].id;
-    update((s) => moveInput(s, target, id, anchor, from < to));
+    update((s) => moveInput(s, target, id, anchor, from < to), target === 'output');
   }
   function cancel() {
     const d = drag.current;
@@ -132,7 +132,13 @@ export function InputList({ target, inputs, update, ...actions }) {
       className="input-list nodrag nopan"
       style={{ '--digits': String(count).length }}
       role="group"
-      aria-label={target === 'output' ? 'Порядок блоков в документе' : 'Порядок входов преобразования'}
+      aria-label={
+        sectionLabel
+          ? 'Порядок блоков · ' + sectionLabel
+          : target === 'output'
+            ? 'Порядок блоков в документе'
+            : 'Порядок входов преобразования'
+      }
       onPointerMove={preview}
       onPointerUp={drop}
       onPointerCancel={cancel}

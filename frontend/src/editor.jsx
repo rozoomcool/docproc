@@ -45,6 +45,10 @@ import {
   replaceTarget,
   connect,
   incoming,
+  preserveOrder,
+  checkOutputs,
+  needsTarget,
+  targetHint,
 } from './model';
 import '@xyflow/react/dist/style.css';
 import './style.css';
@@ -138,34 +142,6 @@ function Login({ done }) {
   );
 }
 
-function ServerAI() {
-  const [state, setState] = useState(config.ai_host ? 'на сервере' : 'не настроен');
-  const checking = state === 'проверка…';
-  return (
-    <button
-      disabled={checking || !config.ai_host}
-      title={
-        config.ai_host
-          ? 'Проверить подключение · ' + config.model + ' · ' + config.ai_host
-          : 'Обратитесь к администратору сервера'
-      }
-      onClick={async () => {
-        setState('проверка…');
-        try {
-          const { answer } = await api('test', {});
-          setState('подключён');
-          notify('Ответ модели · ' + answer);
-        } catch (e) {
-          setState('недоступен');
-          notify(e);
-        }
-      }}
-    >
-      <span className={'dot ' + (state === 'подключён' ? 'on' : '')} />
-      ИИ · {state}
-    </button>
-  );
-}
 async function demo(team) {
   const { id: pid } = await api('projects', { name: 'Демонстрация', team });
   const docs = [];
@@ -460,7 +436,7 @@ function Home({ user, open, reload, team, choose }) {
 }
 // Keep the document index searchable while mounting only rows near the viewport.
 const rowPitch = 76;
-const BlockList = memo(function BlockList({ d, query, provisional, add, modal }) {
+const BlockList = memo(function BlockList({ d, query, provisional, locked, add, modal }) {
   const root = useRef(null);
   const [windowStart, setStart] = useState(0);
   const [height, setHeight] = useState(900);
@@ -504,14 +480,14 @@ const BlockList = memo(function BlockList({ d, query, provisional, add, modal })
           {matching.slice(start, end).map((i) => (
             <div
               className="blockRow"
-              draggable={!provisional}
+              draggable={!provisional && !locked}
               key={i}
               onDragStart={(e) => {
                 e.dataTransfer.effectAllowed = 'copy';
                 e.dataTransfer.setData('application/x-docproc', JSON.stringify({ doc: d.id, index: i }));
               }}
             >
-              <button className="clip" title={labels[i].title} onClick={() => add(i)}>
+              <button className="clip" disabled={locked} title={labels[i].title} onClick={() => add(i)}>
                 {labels[i].title}
               </button>
               <div className="row">
@@ -520,7 +496,7 @@ const BlockList = memo(function BlockList({ d, query, provisional, add, modal })
                 <button title="Исходный текст" onClick={() => modal({ preview: d.blocks[i] })}>
                   <Eye />
                 </button>
-                <button title="На холст" onClick={() => add(i)}>
+                <button title="На холст" disabled={locked} onClick={() => add(i)}>
                   <Plus />
                 </button>
               </div>
@@ -542,12 +518,14 @@ function Library({
   modal,
   update,
   sheet,
+  locked,
   loading,
   provisional,
 }) {
   const [q, set] = useState('');
   const d = provisional || docs.find((doc) => doc.id === selected);
   const add = useHandler((i) => {
+    if (locked) return notify(targetHint);
     if (provisional) return notify('Дождитесь проверки документа');
     if (!sheet) return notify('Сначала создайте или откройте схему');
     const n = blockNode(
@@ -559,7 +537,7 @@ function Library({
     update((s) => {
       if (!s.nodes.some((v) => v.id === n.id)) s.nodes.push(structuredClone(n));
     });
-    window.dispatchEvent(new Event('fit-local'));
+    window.dispatchEvent(new CustomEvent('fit-local', { detail: n.id }));
   });
   return (
     <>
@@ -577,7 +555,7 @@ function Library({
           {loading && <p className="pad">{loading}</p>}
           {docs.map((v, i) => (
             <FileRow
-              draggable
+              draggable={!locked}
               key={v.id}
               index={i}
               doc={v}
@@ -605,6 +583,7 @@ function Library({
           d={d}
           query={q.trim().toLowerCase()}
           provisional={!!provisional}
+          locked={locked}
           add={add}
           modal={modal}
         />
@@ -743,19 +722,34 @@ function Editor({ project, user, back }) {
   const [dialog, modal] = useState(null),
     [jobs, setJobs] = useState([]),
     [loading, progress] = useState(''),
-    [online, tested] = useState(false);
-  const [settings, setSettings] = useState(() =>
-    config.server
-      ? null
-      : {
-          url: config.url,
-          model: config.model,
-          no_thinking: true,
-          ...JSON.parse(localStorage.settings || '{}'),
-          key: sessionStorage.aiKey || localStorage.aiKey || '',
-        },
-  );
-  const [waiting, wait] = useStored(pid + 'waiting', null);
+    [online, tested] = useState(null);
+  const storageKey = config.server ? 'service-' + user.id : 'settings';
+  const [settings, setSettings] = useState(() => {
+    let saved = {};
+    try {
+      saved = JSON.parse(localStorage.getItem(storageKey) || '{}') || {};
+    } catch {}
+    const server = config.server && saved.provider !== 'personal';
+    return {
+      provider: server ? 'server' : 'personal',
+      url: server ? '' : (saved.url ?? config.url),
+      model: saved.model ?? config.model,
+      no_thinking: saved.no_thinking ?? config.no_thinking ?? true,
+      key: server
+        ? ''
+        : localStorage.getItem(storageKey + '-key') ||
+          (!config.server && (sessionStorage.aiKey || localStorage.aiKey)) ||
+          '',
+    };
+  });
+  const teamAI = settings.provider === 'server';
+  const [waiting, setWaiting] = useStored(pid + 'waiting', null);
+  const pendingImport = useRef(waiting);
+  const importRead = useRef();
+  const wait = (file) => {
+    pendingImport.current = file;
+    setWaiting(file);
+  };
   const [provisional, preview] = useState(null);
   useEffect(() => {
     if (waiting?.dest && state && !files[waiting.dest]) {
@@ -777,6 +771,10 @@ function Editor({ project, user, back }) {
   const sheet =
     state?.sheets.find((s) => s.id === active) || state?.sheets.find((s) => !closed.includes(s.id));
   const template = files[sheet?.template];
+  const locked = needsTarget(sheet, template);
+  const missingTarget = locked && sheet?.mode === 'template';
+  const unassigned =
+    sheet?.mode === 'template' && sheet.edges.some((e) => e.target === 'output' && e.section == null);
   const mapping = sheet?.mode === 'template' && view === 'map';
   const history = jobs.filter((j) => j.sheet === sheet?.id);
   const job = history.find(busy) || history[0];
@@ -804,13 +802,17 @@ function Editor({ project, user, back }) {
     open(s.id);
     setView('graph');
   }
-  function update(edit) {
+  function update(edit, reorder = false) {
     const sid = sheet?.id;
     if (!sid) return;
     change((d) => {
       const s = d.sheets.find((v) => v.id === sid);
       if (!s) throw Error('Схема удалена другим участником');
+      if ((s.template ?? null) !== (sheet.template ?? null))
+        throw Error('Итоговый документ изменился. Проверьте разделы и повторите действие');
+      if (reorder) preserveOrder(s, docs);
       edit(s);
+      checkOutputs(s);
     });
   }
   async function refresh() {
@@ -835,7 +837,7 @@ function Editor({ project, user, back }) {
     });
   }, [sheet?.id, mapping]);
   function accept(file, available, target) {
-    const { sheet: next, waiting: pending, missing } = restore(file, available, target);
+    const { sheet: next, waiting: pending, missing, restored } = restore(file, available, target);
     if (pending) {
       wait(file);
       return;
@@ -848,17 +850,17 @@ function Editor({ project, user, back }) {
     wait(null);
     notify(
       'Восстановлено связей: ' +
-        next.edges.length +
+        restored +
         (missing.length ? ' · Не найдены: ' + missing.join(', ') : ''),
     );
   }
   useEffect(() => {
     if (
       waiting &&
+      waiting === pendingImport.current &&
       state &&
       docs.length >= waiting.count &&
-      ((!waiting.template && waiting.mode !== 'template' && waiting.version !== 1) ||
-        files[waiting.dest])
+      files[waiting.dest]
     ) {
       try {
         accept(waiting, docs, files[waiting.dest]);
@@ -878,12 +880,28 @@ function Editor({ project, user, back }) {
   }
   function importFile(file) {
     if (!file) return;
-    file
+    importRead.current = file
       .text()
       .then((raw) => {
         const v = JSON.parse(raw);
         delete v.dest;
-        if (template && (v.version === 1 || v.template || v.mode === 'template')) v.dest = template.id;
+        if (template && (!v.template || v.template === template.name)) v.dest = template.id;
+        else if (template && v.template) {
+          return ask({
+            title: 'Итоговый документ отличается',
+            description:
+              'Схема использовала «' +
+              v.template +
+              '». Применить её к «' +
+              template.name +
+              '»? Чтобы загрузить исходный шаблон, откройте пустую схему и повторите импорт.',
+            action: 'Применить к текущему',
+            onSubmit: () => {
+              v.dest = template.id;
+              accept(v, docs, template);
+            },
+          });
+        }
         accept(v, docs, files[v.dest]);
       })
       .catch(() => notify('Некорректный файл схемы'));
@@ -914,10 +932,20 @@ function Editor({ project, user, back }) {
   }
   async function onTarget(list) {
     if (!list[0]) return;
-    const doc = await upload(list[0], pid);
+    let doc;
+    try {
+      doc = await upload(list[0], pid);
+      if (!doc.blocks.length)
+        return notify(
+          'В итоговом DOCX нет разделов. Оформите заголовки стилями Word и загрузите файл ещё раз',
+        );
+    } catch (e) {
+      return notify(e);
+    }
     keep(doc);
-    if (waiting) {
-      wait({ ...waiting, dest: doc.id });
+    await importRead.current;
+    if (pendingImport.current) {
+      wait({ ...pendingImport.current, dest: doc.id });
       return;
     }
     const review = new Set();
@@ -949,11 +977,14 @@ function Editor({ project, user, back }) {
     });
   }
   async function run() {
+    if (missingTarget) return notify(targetHint);
+    if (unassigned) return notify('Назначьте раздел каждому входу итогового документа');
     const ids = new Set(['output']);
     for (let size = -1; size !== ids.size;) {
       size = ids.size;
       for (const e of sheet.edges) if (ids.has(e.target)) ids.add(e.source);
     }
+    if (!incoming(sheet, 'output').length) return notify('Добавьте блок в итоговый документ');
     const parts = [
       ...sheet.nodes.filter((n) => ids.has(n.id)),
       ...sheet.edges.filter((e) => ids.has(e.target)),
@@ -962,26 +993,25 @@ function Editor({ project, user, back }) {
     if (parts.some((n) => n.rule === 'custom' && !n.instruction?.trim()))
       return notify('Введите инструкцию преобразования');
     const ai = parts.some((n) => n.rule && n.rule !== 'direct');
-    if (ai && config.server && !config.ai_host)
-      return notify('ИИ не настроен на сервере. Обратитесь к администратору.');
+    if (ai && teamAI && !config.ai_host) return modal('ai');
     if (
       ai &&
-      !config.server &&
+      !teamAI &&
       (!settings.url || !settings.model || (!settings.key && settings.url.includes('zukko.pro')))
     )
       return modal('ai');
     const rev = await flush();
     async function start() {
-      await api('run', { sheet: sheet.id, rev, ...(ai && !config.server ? { ai: settings } : {}) }, pid);
+      await api('run', { sheet: sheet.id, rev, ...(ai ? { ai: settings } : {}) }, pid);
       await refresh();
       modal('jobs');
     }
     if (!ai) return start();
     ask({
       title: 'Передать текст в ИИ?',
-      description: config.server
+      description: teamAI
         ? 'Сервер передаст текст подключённых блоков модели ' +
-          config.model +
+          settings.model +
           ' (' +
           config.ai_host +
           ').'
@@ -1026,6 +1056,7 @@ function Editor({ project, user, back }) {
     sheet,
     docs,
     template,
+    locked,
     update,
     modal,
     editEdge,
@@ -1037,17 +1068,23 @@ function Editor({ project, user, back }) {
   };
   const hint =
     loading ||
-    (!docs.length
-      ? 'Добавьте исходные DOCX'
-      : !sheet
-        ? 'Создайте или откройте схему'
-        : mapping
-          ? 'Соедините заголовки · Двойной щелчок по стрелке открывает правило'
-          : !sheet.nodes.length
-            ? 'Перетащите блок на холст или нажмите на его название'
-            : !incoming(sheet, 'output').length
-              ? 'Соедините блок с итоговым документом'
-              : 'Соедините узлы мышью · Клавиша Delete удаляет выделенные элементы');
+    (locked
+      ? targetHint
+      : unassigned
+        ? 'Выберите раздел для каждого неподключённого блока'
+        : !docs.length
+          ? 'Добавьте исходные DOCX'
+          : !sheet
+            ? 'Создайте или откройте схему'
+            : mapping
+              ? 'Соедините заголовки · Двойной щелчок по стрелке открывает правило'
+              : !sheet.nodes.length
+                ? sheet.mode === 'template'
+                  ? 'Перетащите блок на холст или сразу в нужный раздел'
+                  : 'Перетащите блок на холст или нажмите на его название'
+                : !incoming(sheet, 'output').length
+                  ? 'Соедините блок с итоговым документом'
+                  : 'Соедините узлы мышью · Клавиша Delete удаляет выделенные элементы');
   return (
     <div className="editor">
       <header className="row">
@@ -1078,21 +1115,29 @@ function Editor({ project, user, back }) {
             {user.name[0]}
           </span>
         </div>
-        {config.server ? (
-          <ServerAI />
-        ) : (
-          <button onClick={() => modal('ai')} title="Настройки ИИ">
-            <span className={'dot ' + (online ? 'on' : '')} />
-            ИИ · {online ? 'подключён' : settings.key ? 'настроен' : 'настроить'}
-          </button>
-        )}
+        <button onClick={() => modal('ai')} title="Настройки ИИ">
+          <span className={'dot ' + (online ? 'on' : '')} />
+          ИИ ·{' '}
+          {online === true
+            ? 'подключён'
+            : online === false
+              ? 'ошибка'
+              : teamAI
+                ? 'сервер, не проверено'
+                : 'настроить'}
+        </button>
         <button onClick={() => modal('jobs')} disabled={!sheet}>
           <History />
           Задания
         </button>
-        <button className="primary" onClick={run} disabled={!sheet}>
+        <button
+          className="primary"
+          onClick={run}
+          disabled={!sheet || missingTarget || unassigned}
+          title={missingTarget ? targetHint : unassigned ? 'Назначьте раздел каждому блоку' : undefined}
+        >
           <Play />
-          {sheet?.mode === 'template' ? 'Сформировать документ' : 'Начать обработку'}
+          Сформировать документ
         </button>
       </header>
       <nav className="row">
@@ -1135,10 +1180,11 @@ function Editor({ project, user, back }) {
           Ожидание файлов · Осталось исходников {Math.max(0, waiting.count - docs.length)}{' '}
           {waiting.sources?.slice(docs.length).join(', ')}
           <button onClick={pickDocs}>Добавить</button>
-          {!waiting.dest &&
-            (waiting.version === 1 || waiting.template || waiting.mode === 'template') && (
-              <button onClick={pick}>Итоговый DOCX</button>
-            )}
+          {!waiting.dest && (
+            <button onClick={pick}>
+              Итоговый DOCX{waiting.template ? ' · ' + waiting.template : ''}
+            </button>
+          )}
           <button onClick={() => wait(null)}>Отмена</button>
         </div>
       )}
@@ -1199,9 +1245,10 @@ function Editor({ project, user, back }) {
           {status}
         </small>
       </footer>
-      {!config.server && dialog === 'ai' && (
+      {dialog === 'ai' && (
         <Settings
           settings={settings}
+          storageKey={storageKey}
           save={(v, ok) => {
             tested(ok);
             setSettings(v);
@@ -1218,6 +1265,7 @@ function Editor({ project, user, back }) {
       )}
       {edge && (
         <EdgeEditor
+          key={edge.id + sheet.template}
           {...shared}
           edge={edge}
           close={close}

@@ -1,4 +1,3 @@
-from pathlib import Path
 import time
 
 import pytest
@@ -11,7 +10,7 @@ from fastapi.testclient import TestClient
 from app import ai, build, main
 from app.word import Source, w
 
-BASE = Path(__file__).resolve().parents[1] / "static" / "samples"
+BASE = main.STATIC / "samples"
 A, B, T = [
     BASE / (s + ".docx") for s in ["Техническое задание", "Регламент", "Руководство"]
 ]

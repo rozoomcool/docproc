@@ -20,7 +20,7 @@ from . import ai, build, graph
 from .word import Source
 from .workspace import Workspace, cloud
 
-ROOT = Path(__file__).resolve().parents[1]
+STATIC = Path(__file__).resolve().parents[2] / "frontend" / "static"
 DATA = Path(os.environ.get("DATA_DIR", Path.home() / ".docflow")).resolve()
 DATA.mkdir(exist_ok=True, parents=True, mode=0o700)
 DAYS = int(os.getenv("KEEP_DAYS", "30"))
@@ -447,4 +447,5 @@ def discard(uid: str, user=Depends(owner)):
     return {}
 
 
-app.mount("/", StaticFiles(directory=ROOT / "static", html=True), name="web")
+if os.getenv("API_ONLY") != "1":
+    app.mount("/", StaticFiles(directory=STATIC, html=True), name="web")

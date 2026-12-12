@@ -11,7 +11,7 @@ import {
   documentNode,
   attachSources,
   replaceTarget,
-} from '../ui/model.js';
+} from '../src/model.js';
 test('template replacement reports shifted matches separately from lost titles', () => {
   const section = (number, title = 'Контроль качества') => ({ number, title });
   const before = { blocks: [section('1.1'), section('1.2'), section('2', 'Отчёт')] };

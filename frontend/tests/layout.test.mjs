@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { arrange, corridors } from '../ui/layout.js';
+import { arrange, corridors } from '../src/layout.js';
 
 test('alignment follows template section and source order without changing a sheet', () => {
   const docs = [{ id: 'first' }, { id: 'second' }];

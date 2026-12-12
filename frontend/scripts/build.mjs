@@ -1,8 +1,11 @@
 import { build } from 'esbuild';
 import { createHash } from 'node:crypto';
 import { writeFileSync, readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+
+process.chdir(fileURLToPath(new URL('../', import.meta.url)));
 const result = await build({
-  entryPoints: ['ui/editor.jsx'],
+  entryPoints: ['src/editor.jsx'],
   outdir: 'static',
   bundle: true,
   format: 'esm',
@@ -12,19 +15,25 @@ const result = await build({
   legalComments: 'eof',
   define: { 'process.env.NODE_ENV': '"production"' },
 });
-// Keep the filenames used by the desktop packages, but refresh each changed asset's URL.
-const index = 'static/index.html';
-const html = readFileSync(index, 'utf8').replace(
-  /(\/editor\.(?:js|css))(?:\?v=[a-f0-9]+)?"/g,
-  (_, path) => {
-    const hash = createHash('sha256')
-      .update(readFileSync('static' + path))
-      .digest('hex')
-      .slice(0, 12);
-    return path + '?v=' + hash + '"';
-  },
+function asset(file) {
+  const hash = createHash('sha256')
+    .update(readFileSync('static/' + file))
+    .digest('hex')
+    .slice(0, 12);
+  return '/' + file + '?v=' + hash;
+}
+
+// The same HTML entry point is used by Vite and by the offline distribution.
+const html = readFileSync('index.html', 'utf8').replace(
+  '<script type="module" src="/src/editor.jsx"></script>',
+  '<link rel="stylesheet" href="' +
+    asset('editor.css') +
+    '" />\n  ' +
+    '<script type="module" src="' +
+    asset('editor.js') +
+    '"></script>',
 );
-writeFileSync(index, html);
+writeFileSync('static/index.html', html);
 const libs = new Set(
   Object.keys(result.metafile.inputs)
     .map((i) => i.match(/^node_modules\/((?:@[^/]+\/)?[^/]+)/)?.[1])

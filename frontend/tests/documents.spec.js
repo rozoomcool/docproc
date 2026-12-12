@@ -22,7 +22,7 @@ async function result(page, action = 'Начать обработку') {
   await page.keyboard.press('Escape');
   return JSON.parse(
     execFileSync(
-      '.venv/bin/python',
+      process.env.DOCPROC_PYTHON,
       [
         '-c',
         `
@@ -157,4 +157,25 @@ test('a single transform with two files fills one template section in the select
   );
   expect(generated.tables).toBe(1);
   expect(generated.figures).toBe(1);
+});
+
+test('the bundled test kit restores scheme A and copies selected tables and pictures', async ({
+  page,
+}) => {
+  await page.goto('http://127.0.0.1:18732/');
+  await page.getByText('Новый проект', { exact: true }).click();
+  await page.getByLabel('Название проекта').fill('Проверка материалов');
+  await page.getByLabel('Название проекта').press('Enter');
+  await page
+    .getByLabel('Файл схемы')
+    .setInputFiles('../test materials/04_Схемы/A_Таблицы_и_рисунки.json');
+  await expect(page.locator('.waiting')).toBeVisible();
+  await page
+    .getByLabel('Исходные файлы')
+    .setInputFiles('../test materials/01_Исходники/03_Отчёты_900.docx');
+  await expect(page.locator('.output .inrow')).toHaveCount(4);
+  const doc = await result(page);
+  expect(doc.tables).toBe(2);
+  expect(doc.figures).toBe(2);
+  expect(doc.text).toMatch(/Ф001.*Ф002.*Ф003.*Ф100/);
 });

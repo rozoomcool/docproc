@@ -12,6 +12,9 @@ import httpx
 from docx import Document
 
 
+ROOT = Path(__file__).resolve().parents[1]
+
+
 def smoke(data):
     with httpx.Client(base_url="http://127.0.0.1:18739/api/", trust_env=False) as c:
         for i in range(90):
@@ -36,7 +39,7 @@ def smoke(data):
             .json()["id"]
         )
         c.headers["X-Project"] = pid
-        src = Path("static/samples/Регламент.docx")
+        src = ROOT / "frontend/static/samples/Регламент.docx"
         source = (
             c.post("docs", files={"file": (src.name, src.read_bytes())})
             .raise_for_status()
@@ -73,7 +76,7 @@ if __name__ == "__main__":
         server = subprocess.Popen(
             [
                 sys.executable,
-                "run.py",
+                str(ROOT / "run.py"),
                 "--server",
                 "--no-browser",
                 "--host",

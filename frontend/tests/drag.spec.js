@@ -5,7 +5,7 @@ const base = 'http://127.0.0.1:18732/';
 const fixture = (n) => ({
   name: 'Справочник.docx',
   mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-  buffer: execFileSync('.venv/bin/python', [
+  buffer: execFileSync(process.env.DOCPROC_PYTHON, [
     '-c',
     `import sys
 from docx import Document
@@ -348,7 +348,7 @@ test('separate Output ports follow drag, buttons and numbers through save, expor
   const download = page.waitForEvent('download');
   await page.getByText('Скачать', { exact: true }).click();
   const text = execFileSync(
-    '.venv/bin/python',
+    process.env.DOCPROC_PYTHON,
     [
       '-c',
       'import sys,docx; print("\\n".join(p.text for p in docx.Document(sys.argv[1]).paragraphs))',

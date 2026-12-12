@@ -1,6 +1,5 @@
 import time
 from io import BytesIO
-from pathlib import Path
 
 import pytest
 from docx import Document
@@ -8,7 +7,7 @@ from fastapi.testclient import TestClient
 
 from app import ai, main
 
-samples = Path("static/samples")
+samples = main.STATIC / "samples"
 A, B, T = [
     samples / (i + ".docx") for i in ("Техническое задание", "Регламент", "Руководство")
 ]

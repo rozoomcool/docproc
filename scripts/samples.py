@@ -6,7 +6,7 @@ from docx import Document
 from docx.shared import Cm
 from PIL import Image, ImageDraw
 
-ROOT = Path(__file__).resolve().parents[1] / "static" / "samples"
+ROOT = Path(__file__).resolve().parents[1] / "frontend" / "static" / "samples"
 ROOT.mkdir(exist_ok=True, parents=True)
 
 

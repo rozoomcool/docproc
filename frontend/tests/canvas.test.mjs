@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { cardsFor, shareProject, syncCards, shareJobs, shareEdges } from '../ui/canvas.js';
-import { fresh, blockNode, connect, transformNode, ordered } from '../ui/model.js';
+import { cardsFor, shareProject, syncCards, shareJobs, shareEdges } from '../src/canvas.js';
+import { fresh, blockNode, connect, transformNode, ordered } from '../src/model.js';
 const docs = [{ id: 'a', blocks: [{ title: 'Один' }, { title: 'Два' }] }];
 function graph() {
   const s = fresh('Сборка');

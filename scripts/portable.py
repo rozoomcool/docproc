@@ -28,7 +28,7 @@ def build(folder):
         "python313.zip\n.\n..\npackages\nimport site\n", encoding="ascii"
     )
     marker = folder / "requirements.sha256"
-    version = sha256((ROOT / "requirements.txt").read_bytes()).hexdigest()
+    version = sha256((ROOT / "backend/requirements.txt").read_bytes()).hexdigest()
     if (
         not marker.exists()
         or marker.read_text() != version
@@ -54,7 +54,7 @@ def build(folder):
                 str(runtime / "packages"),
                 "--no-compile",
                 "-r",
-                str(ROOT / "requirements.txt"),
+                str(ROOT / "backend/requirements.txt"),
                 "colorama",
             ],
             check=True,
@@ -63,21 +63,22 @@ def build(folder):
     dst = ROOT / "dist" / "DocFlow-Windows-x64.zip"
     dst.parent.mkdir(exist_ok=True)
     with ZipFile(dst, "w", compression=ZIP_DEFLATED) as z:
-        for directory in (ROOT / "app", ROOT / "static", runtime):
+        for directory in (ROOT / "backend/app", ROOT / "frontend/static", runtime):
+            base = runtime.parent if directory == runtime else ROOT
             for file in sorted(directory.rglob("*")):
                 if file.is_file() and not {"__pycache__", "bin", ".DS_Store"} & set(
                     file.parts
                 ):
-                    z.write(
-                        file, "DocFlow/" + file.relative_to(directory.parent).as_posix()
-                    )
+                    z.write(file, "DocFlow/" + file.relative_to(base).as_posix())
         for name in (
             "run.py",
             "Start.cmd",
             "README.md",
             "REPORT.md",
             "AUDIT.md",
-            "supabase/setup.sql",
+            "backend/__init__.py",
+            "backend/supabase/setup.sql",
+            "backend/requirements.txt",
             "requirements.txt",
         ):
             z.write(ROOT / name, "DocFlow/" + name)
@@ -89,14 +90,15 @@ def build(folder):
             "runtime/packages/lxml/etree.cp313-win_amd64.pyd",
             "runtime/_sqlite3.pyd",
             "runtime/packages/pydantic_core/_pydantic_core.cp313-win_amd64.pyd",
-            "app/main.py",
-            "static/index.html",
-            "static/editor.js",
-            "static/editor.css",
+            "backend/app/cli.py",
+            "backend/app/main.py",
+            "frontend/static/index.html",
+            "frontend/static/editor.js",
+            "frontend/static/editor.css",
             "runtime/packages/websockets/__init__.py",
-            "app/graph.py",
-            "app/workspace.py",
-            "app/users.py",
+            "backend/app/graph.py",
+            "backend/app/workspace.py",
+            "backend/app/users.py",
         ]:
             assert "DocFlow/" + item in z.namelist()
     print(dst)

@@ -1,5 +1,11 @@
 import { defineConfig } from '@playwright/test';
-process.env.DOCPROC_TEST_DIR ||= process.cwd() + '/.venv/e2e-' + Date.now();
+import { fileURLToPath } from 'node:url';
+
+const root = fileURLToPath(new URL('../', import.meta.url));
+process.env.DOCPROC_TEST_DIR ||= root + '.venv/e2e-' + Date.now();
+process.env.DOCPROC_PYTHON ||=
+  root + (process.platform === 'win32' ? '.venv/Scripts/python.exe' : '.venv/bin/python');
+const python = '"' + process.env.DOCPROC_PYTHON + '"';
 export default defineConfig({
   testDir: 'tests',
   testMatch: '*.spec.js',
@@ -12,7 +18,8 @@ export default defineConfig({
   },
   webServer: [
     {
-      command: '.venv/bin/python run.py --no-browser --port 18731 --server',
+      cwd: root,
+      command: python + ' run.py --no-browser --port 18731 --server',
       url: 'http://127.0.0.1:18731/api/config',
       env: {
         DATA_DIR: process.env.DOCPROC_TEST_DIR,
@@ -25,9 +32,10 @@ export default defineConfig({
       },
     },
     {
-      command: '.venv/bin/python run.py --no-browser --port 18732',
+      cwd: root,
+      command: python + ' run.py --no-browser --port 18732',
       url: 'http://127.0.0.1:18732/api/config',
-      env: { DATA_DIR: process.cwd() + '/.venv/local-' + Date.now(), SERVER: '0' },
+      env: { DATA_DIR: root + '.venv/local-' + Date.now(), SERVER: '0' },
     },
   ],
 });

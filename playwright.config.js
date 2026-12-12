@@ -1,4 +1,5 @@
 import { defineConfig } from '@playwright/test';
+process.env.DOCPROC_TEST_DIR ||= process.cwd() + '/.venv/e2e-' + Date.now();
 export default defineConfig({
   testDir: 'tests',
   testMatch: '*.spec.js',
@@ -13,7 +14,15 @@ export default defineConfig({
     {
       command: '.venv/bin/python run.py --no-browser --port 18731 --server',
       url: 'http://127.0.0.1:18731/api/config',
-      env: { DATA_DIR: process.cwd() + '/.venv/e2e-' + Date.now(), SUPABASE_URL: '' },
+      env: {
+        DATA_DIR: process.env.DOCPROC_TEST_DIR,
+        TEST_USERS: '12',
+        SUPABASE_URL: '',
+        AI_KEY: '',
+        AI_URL: 'http://127.0.0.1:11434/v1',
+        AI_MODEL: 'qwen3:8b',
+        AI_HOSTS: '',
+      },
     },
     {
       command: '.venv/bin/python run.py --no-browser --port 18732',

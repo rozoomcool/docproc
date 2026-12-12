@@ -40,7 +40,7 @@ def create(c):
 
 def test_access_and_conflict(client):
     c = client
-    assert result(c.get("/api/home"))["teams"][0]["name"] == "Personal Team"
+    assert result(c.get("/api/home"))["teams"][0]["name"] == "Личная команда"
     assert len(result(c.get("/api/home"))["teams"]) == 1
     pid, key = create(c)
     url = "/api/projects/" + pid
@@ -135,12 +135,19 @@ def test_graph(client, monkeypatch):
 def test_server_login(client, monkeypatch):
     monkeypatch.setenv("SERVER", "1")
     assert client.get("/api/home").status_code == 401
-    form = dict(
-        email="example@example.test", password="test-unrelated-password", name="Первая"
+    from app.users import provision
+
+    provision(main.DATA, 3)
+    credentials = main.DATA / "Участники_01-03.tsv"
+    name, email, key = (
+        credentials.read_text(encoding="utf-8-sig").splitlines()[1].split("\t")
     )
-    token = result(client.post("/api/register", json=form))["token"]
+    provision(main.DATA, 3)
+    form = dict(email=email, password=key)
+    assert client.post("/api/register", json=form).status_code in (404, 405)
+    token = result(client.post("/api/login", json=form))["token"]
     headers = {"Authorization": "Bearer " + token}
-    assert result(client.get("/api/home", headers=headers))["name"] == "Первая"
+    assert result(client.get("/api/home", headers=headers))["name"] == name
     result(client.post("/api/logout", headers=headers))
     assert client.get("/api/home", headers=headers).status_code == 401
     assert result(client.post("/api/login", json=form))["token"] != token
@@ -408,3 +415,102 @@ def test_document_inputs_merge_in_list_order_and_validate(tmp_path, monkeypatch)
     state.forget("a")
     assert [n.id for n in sheet.nodes] == ["mix"]
     assert [e.id for e in sheet.edges] == ["3"]
+
+
+def test_server_only_ai_and_isolated_teams(client, monkeypatch):
+    from app.users import provision
+
+    monkeypatch.setenv("SERVER", "1")
+    monkeypatch.setenv("AI_URL", "http://127.0.0.1:11434/v1")
+    monkeypatch.setenv("AI_HOSTS", "127.0.0.1")
+    monkeypatch.setenv("AI_MODEL", "учебная-модель")
+    monkeypatch.setenv("AI_KEY", "server-only-test-value")
+    monkeypatch.delenv("SUPABASE_URL", raising=False)
+    provision(main.DATA, 2)
+    path = main.DATA / "Участники_01-02.tsv"
+    rows = path.read_text(encoding="utf-8-sig").splitlines()[1:]
+    assert len(rows) == 2 and len({row.split("\t")[2] for row in rows}) == 2
+    assert client.get("/" + path.name).status_code == 404
+    assert client.post("/api/test", json={}).status_code == 401
+    credentials = []
+    for row in rows:
+        _, email, key = row.split("\t")
+        token = result(
+            client.post("/api/login", json={"email": email, "password": key})
+        )["token"]
+        credentials.append({"Authorization": "Bearer " + token})
+    first, second = credentials
+    home = result(client.get("/api/home", headers=first))
+    private = next(t["id"] for t in home["teams"] if t["personal"])
+    pid = result(
+        client.post(
+            "/api/projects", json=dict(team=private, name="Личное"), headers=first
+        )
+    )["id"]
+    assert client.get("/api/projects/" + pid, headers=second).status_code == 403
+    common = home["projects"][0]["id"]
+    assert client.get("/api/projects/" + common, headers=second).status_code == 200
+    first["X-Project"] = common
+    second["X-Project"] = common
+    config = result(client.get("/api/config"))
+    assert config["url"] == "" and config["model"] == "учебная-модель"
+    assert config["ai_host"] == "127.0.0.1"
+    assert "server-only-test-value" not in str(config)
+    custom = {
+        "url": "https://example.test/other",
+        "model": "ignored",
+        "key": "from-browser",
+    }
+    calls = []
+
+    def fake(cfg, messages):
+        calls.append((cfg.url, cfg.model, cfg.key.get_secret_value()))
+        return "Проверено"
+
+    monkeypatch.setattr(ai, "call", fake)
+    assert client.post("/api/models", json=custom, headers=first).status_code == 403
+    assert (
+        result(client.post("/api/test", json=custom, headers=first))["answer"]
+        == "Проверено"
+    )
+    doc = result(
+        client.post(
+            "/api/docs", files={"file": (A.name, A.read_bytes())}, headers=first
+        )
+    )
+    assert (
+        result(client.get("/api/docs/" + doc["id"], headers=second))["blocks"]
+        == doc["blocks"]
+    )
+    sheet = dict(
+        id="graph",
+        name="Проверка",
+        nodes=[dict(id="a", kind="block", doc=doc["id"], block=1)],
+        edges=[dict(id="edge", source="a", target="output", rule="short")],
+    )
+    rev = result(
+        client.put(
+            "/api/projects/" + common,
+            json=dict(docs=[doc["id"]], sheets=[sheet]),
+            headers=first,
+        )
+    )
+    task = result(
+        client.post(
+            "/api/run", json=dict(**rev, sheet="graph", ai=custom), headers=second
+        )
+    )
+    for _ in range(120):
+        job = result(client.get("/api/jobs", headers=first))[0]
+        if job["state"] in ("done", "error"):
+            break
+        time.sleep(0.025)
+    assert job["state"] == "done"
+    assert len(calls) > 1 and all(
+        call
+        == ("http://127.0.0.1:11434/v1", "учебная-модель", "server-only-test-value")
+        for call in calls
+    )
+    assert client.get("/api/jobs/" + task["id"], headers=first).status_code == 200
+    assert b"server-only-test-value" not in (main.DATA / "app.sqlite").read_bytes()
+    assert b"from-browser" not in (main.DATA / "app.sqlite").read_bytes()

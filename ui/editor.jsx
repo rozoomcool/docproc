@@ -88,33 +88,32 @@ function Notice() {
   );
 }
 function Login({ done }) {
-  const [register, toggle] = useState(false),
-    [wait, set] = useState(false);
+  const [wait, set] = useState(false);
+  const [error, setError] = useState('');
   return (
     <main className="login">
       <form
         onSubmit={async (e) => {
           e.preventDefault();
+          if (wait) return;
           set(true);
+          setError('');
           try {
-            await sign(register ? 'register' : 'login', Object.fromEntries(new FormData(e.target)));
+            await sign(Object.fromEntries(new FormData(e.target)));
             await done();
+          } catch (err) {
+            setError(err.message);
           } finally {
             set(false);
           }
         }}
       >
         {brand}
-        <h1>{register ? 'Регистрация' : 'Вход в рабочую область'}</h1>
-        {register && (
-          <label>
-            Имя
-            <input name="name" required maxLength={60} />
-          </label>
-        )}
+        <h1>Вход в рабочую область</h1>
+        <p>Введите почту и пароль, которые вам выдал организатор.</p>
         <label>
           Почта
-          <input type="email" name="email" autoComplete="email" required />
+          <input type="email" name="email" autoComplete="username" required />
         </label>
         <label>
           Пароль
@@ -123,14 +122,16 @@ function Login({ done }) {
             type="password"
             minLength={8}
             required
-            autoComplete={register ? 'new-password' : 'current-password'}
+            autoComplete="current-password"
           />
         </label>
+        {error && (
+          <p className="warn" role="alert">
+            {error}
+          </p>
+        )}
         <button className="primary" disabled={wait}>
-          {register ? 'Зарегистрироваться' : 'Войти'}
-        </button>
-        <button type="button" onClick={() => toggle(!register)}>
-          {register ? 'Уже есть аккаунт' : 'Создать аккаунт'}
+          {wait ? 'Вход…' : 'Войти'}
         </button>
       </form>
     </main>

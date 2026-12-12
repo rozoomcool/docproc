@@ -87,6 +87,10 @@ async def lifespan(app):
         )
     workspace.loop = asyncio.get_running_loop()
     workspace.init()
+    if ai.server_mode() and not cloud() and int(os.getenv("TEST_USERS", "0")):
+        from .users import provision
+
+        provision(DATA, int(os.environ["TEST_USERS"]))
     for col in ("sheet", "node", "rev", "nodes"):
         if col not in [r["name"] for r in sql("pragma table_info(jobs)")]:
             sql(f"alter table jobs add column {col} text")

@@ -1,12 +1,30 @@
 import { test, expect } from '@playwright/test';
+import { readFileSync } from 'node:fs';
 const visit = async (page, name, url = '/') => {
   await page.goto(url);
-  await page.getByText('Создать аккаунт', { exact: true }).click();
-  await page.getByLabel('Имя', { exact: true }).fill(name);
-  await page.getByLabel('Почта').fill(name + Date.now() + '@example.test');
-  await page.getByLabel('Пароль').fill('Browser-test!299');
-  await page.getByRole('button', { name: 'Зарегистрироваться' }).click();
-  await expect(page.getByText('Personal Team').first()).toBeVisible();
+  const index = [
+    'Lan',
+    'Invite',
+    'Alice',
+    'Bob',
+    'Retry',
+    'Test',
+    'Writer',
+    'Editor',
+    'First',
+    'Second',
+    'ServerAI',
+    'Observer',
+  ].indexOf(name);
+  const row = readFileSync(process.env.DOCPROC_TEST_DIR + '/Участники_01-12.tsv', 'utf8').split(/\r?\n/)[
+    index + 1
+  ];
+  const [, email, password] = row.split('\t');
+  await expect(page.getByText('Создать аккаунт')).toHaveCount(0);
+  await page.getByLabel('Почта').fill(email);
+  await page.getByLabel('Пароль').fill(password);
+  await page.getByRole('button', { name: 'Войти' }).click();
+  await expect(page.getByText('Личная команда').first()).toBeVisible();
 };
 const openTeam = async (page) => {
   await page.getByText('Создать команду', { exact: true }).click();

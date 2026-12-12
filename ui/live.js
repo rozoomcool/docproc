@@ -46,16 +46,12 @@ export async function boot() {
   }
   return !config.server || !!bearer;
 }
-export async function sign(mode, body) {
+export async function sign(body) {
   if (cloud) {
-    const { data, error } =
-      mode === 'login'
-        ? await cloud.auth.signInWithPassword({ email: body.email, password: body.password })
-        : await cloud.auth.signUp({ ...body, options: { data: { name: body.name } } });
-    if (error) throw error;
-    if (!data.session) throw Error('Для входа подтвердите почту');
+    const { data, error } = await cloud.auth.signInWithPassword(body);
+    if (error || !data.session) throw Error('Не удалось войти. Проверьте почту и пароль.');
     bearer = data.session.access_token;
-  } else localStorage.session = bearer = (await api(mode, body)).token;
+  } else localStorage.session = bearer = (await api('login', body)).token;
 }
 export async function logout() {
   if (cloud) await cloud.auth.signOut();

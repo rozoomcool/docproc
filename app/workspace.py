@@ -7,7 +7,6 @@ import json
 import os
 import re
 import secrets
-import sqlite3
 import time
 from uuid import uuid4
 
@@ -76,6 +75,9 @@ class Workspace:
             "metadata(id text primary key,blocks text)",
         ):
             self.sql("create table if not exists " + table)
+        self.sql(
+            "update teams set name='Личная команда' where personal=1 and name='Personal Team'"
+        )
         for t in ("sessions", "invites"):
             self.sql(f"delete from {t} where expires<?", time.time())
 
@@ -87,7 +89,7 @@ class Workspace:
             uid = digest(local)
             name = "Участник " + uid[:4]
         elif not token:
-            raise HTTPException(401, "Войдите в аккаунт")
+            raise HTTPException(401, "Войдите в систему")
         elif cloud():
             try:
                 response = httpx.get(
@@ -199,24 +201,6 @@ class Workspace:
                 raise ValueError("Введите адрес электронной почты")
             return email
 
-        @router.post("/register")
-        def register(body: Credentials):
-            email = account(body)
-            uid, salt = uuid4().hex, secrets.token_hex(16)
-            try:
-                sql(
-                    "insert into accounts values(?,?,?,?,?)",
-                    uid,
-                    body.name.strip() or email.split("@")[0],
-                    email,
-                    salt,
-                    password(body.password, salt),
-                )
-            except sqlite3.IntegrityError:
-                raise ValueError("Адрес уже зарегистрирован") from None
-            personal(uid)
-            return session(uid)
-
         @router.post("/login")
         def login(body: Credentials):
             rows = sql("select * from accounts where email=?", account(body))
@@ -239,7 +223,7 @@ class Workspace:
             sql(
                 "insert or ignore into teams values(?,?,?,1)",
                 team,
-                "Personal Team",
+                "Личная команда",
                 uid,
             )
             sql("insert or ignore into members values(?,?)", team, uid)

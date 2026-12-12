@@ -12,7 +12,7 @@ import httpx
 from docx import Document
 
 
-def smoke():
+def smoke(data):
     with httpx.Client(base_url="http://127.0.0.1:18739/api/", trust_env=False) as c:
         for i in range(90):
             try:
@@ -20,11 +20,14 @@ def smoke():
                 break
             except httpx.ConnectError:
                 time.sleep(0.1)
-        credentials = {
-            "email": "container@example.test",
-            "password": "only-inside-smoke-test",
-        }
-        token = c.post("register", json=credentials).raise_for_status().json()["token"]
+        _, email, key = (
+            (Path(data) / "Участники_01-01.tsv")
+            .read_text(encoding="utf-8-sig")
+            .splitlines()[1]
+            .split("\t")
+        )
+        credentials = {"email": email, "password": key}
+        token = c.post("login", json=credentials).raise_for_status().json()["token"]
         c.headers["Authorization"] = "Bearer " + token
         team = c.get("home").raise_for_status().json()["teams"][0]["id"]
         pid = (
@@ -60,7 +63,7 @@ def smoke():
         doc = Document(BytesIO(c.get("jobs/" + job["id"]).raise_for_status().content))
         assert len(doc.inline_shapes) == 1 and "Убедитесь" in doc.paragraphs[0].text
         print(
-            "HTTP registration, project, source, graph, job, download and image OK",
+            "HTTP login, project, source, graph, job, download and image OK",
             sys.platform,
         )
 
@@ -78,10 +81,10 @@ if __name__ == "__main__":
                 "--port",
                 "18739",
             ],
-            env={**os.environ, "DATA_DIR": data, "SUPABASE_URL": ""},
+            env={**os.environ, "DATA_DIR": data, "TEST_USERS": "1", "SUPABASE_URL": ""},
         )
         try:
-            smoke()
+            smoke(data)
         finally:
             server.terminate()
             server.wait(timeout=10)

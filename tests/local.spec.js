@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test';
 test('local auto sign-in and template JSON before original files', async ({ page }) => {
   await page.goto('http://127.0.0.1:18732/');
-  await expect(page.getByText('Personal Team').first()).toBeVisible();
+  await expect(page.getByText('Личная команда').first()).toBeVisible();
   await page.getByText('Новый проект').click();
   await page.getByLabel('Название проекта').fill('Мой проект');
   await page.getByLabel('Название проекта').press('Enter');

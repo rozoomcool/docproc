@@ -1,6 +1,7 @@
 .venv*/
 .env*
 data/
+Участники_*.tsv
 dist/
 build/
 *.spec

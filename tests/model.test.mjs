@@ -10,7 +10,21 @@ import {
   moveInput,
   documentNode,
   attachSources,
+  replaceTarget,
 } from '../ui/model.js';
+test('template replacement reports shifted matches separately from lost titles', () => {
+  const section = (number, title = 'Контроль качества') => ({ number, title });
+  const before = { blocks: [section('1.1'), section('1.2'), section('2', 'Отчёт')] };
+  const after = { id: 'next', blocks: [section('1.1'), section('1.2', 'Проверка')] };
+  const sheet = { edges: [0, 1, 2].map((section) => ({ section })) };
+  const review = new Set();
+  assert.equal(replaceTarget(sheet, before, after, review), 1);
+  assert.deepEqual([...review], ['Контроль качества → 1.1']);
+  assert.deepEqual(
+    sheet.edges.map((e) => e.section),
+    [0, 0, null],
+  );
+});
 test('parallel text editing', () => {
   const init = editText(null, 'Идея');
   const a = editText(init, 'Идея!');

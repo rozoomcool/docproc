@@ -920,9 +920,16 @@ function Editor({ project, user, back }) {
       wait({ ...waiting, dest: doc.id });
       return;
     }
-    const lost = replaceTarget(structuredClone(sheet), template, doc);
+    const review = new Set();
+    const lost = replaceTarget(structuredClone(sheet), template, doc, review);
     update((s) => replaceTarget(s, files[s.template], doc));
-    if (lost) notify('Требуют повторного назначения: ' + lost);
+    const messages = [];
+    if (lost) messages.push('Требуют повторного назначения: ' + lost);
+    if (review.size)
+      messages.push(
+        'Проверьте изменившиеся разделы (' + review.size + ') — ' + [...review].slice(0, 3).join(', '),
+      );
+    if (messages.length) notify(messages.join(' · '));
   }
   function removeDoc(doc) {
     const impacted = state.sheets

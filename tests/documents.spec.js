@@ -146,7 +146,9 @@ test('a single transform with two files fills one template section in the select
   await expect(page.locator('.wires g')).toHaveCount(2);
   await page.getByText('Холст', { exact: true }).click();
   await expect(page.locator('.output .section').first().locator('.inrow')).toHaveCount(1);
-  await t.locator('.inrow').last().locator('.order-grip').press('Home');
+  const grip = t.locator('.inrow').last().locator('.order-grip');
+  await expect(grip).toBeVisible();
+  await grip.press('Home');
   await expect(t.locator('.inrow').first()).toContainText('Регламент.docx');
   const generated = await result(page, 'Сформировать документ');
   expect(generated.text).toMatch(

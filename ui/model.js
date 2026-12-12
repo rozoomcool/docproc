@@ -202,12 +202,21 @@ const ref = (doc, index) =>
   index != null && doc?.blocks[index]
     ? { index, number: doc.blocks[index].number, title: doc.blocks[index].title }
     : null;
-export function replaceTarget(s, before, after) {
+export function replaceTarget(s, before, after, review) {
   let lost = 0;
   for (const e of s.edges)
     if (e.section != null) {
-      e.section = lookup(after, ref(before, e.section));
+      const previous = ref(before, e.section);
+      e.section = lookup(after, previous);
       if (e.section == null) lost++;
+      else if (review) {
+        const next = after.blocks[e.section];
+        const moved =
+          previous.number || next.number
+            ? previous.number !== next.number
+            : previous.index !== e.section;
+        if (moved) review.add(next.title + ' → ' + (next.number || 'строка ' + (e.section + 1)));
+      }
     }
   s.template = after.id;
   s.mode = 'template';

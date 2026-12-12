@@ -132,7 +132,9 @@ def test_model_rules(rule, figures, count, tmp_path, monkeypatch):
             )
         ],
     )
-    assert len(sent) == count and result.blocks[0].meta()["figures"] == int(figures)
+    assert len(sent) == count * (
+        4 if rule in ("short", "long") else 1
+    ) and result.blocks[0].meta()["figures"] == int(figures)
     assert "Рисунок 1 –" not in "".join(sent)
 
 
@@ -200,7 +202,10 @@ def test_per_block_instructions_and_destinations(tmp_path, monkeypatch, second_t
     def transform(cfg, messages):
         instruction = messages[0]["content"].splitlines()[-1]
         calls.append((instruction, messages[1]["content"]))
-        return {"Правило А": "Результат А", "Правило Б": "Результат Б"}[instruction]
+        return {
+            "Правило А": "Результат А " + messages[1]["content"],
+            "Правило Б": messages[1]["content"] + " Результат Б",
+        }[instruction]
 
     monkeypatch.setattr(ai, "call", transform)
     result = run(

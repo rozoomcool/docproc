@@ -8,8 +8,8 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager, closing
 from pathlib import Path
 from threading import Event, RLock, Thread
-from uuid import uuid4
 from urllib.parse import urlsplit
+from uuid import uuid4
 
 from fastapi import Depends, FastAPI, Form, Header, HTTPException, Request, UploadFile
 from fastapi.exceptions import RequestValidationError
@@ -166,6 +166,7 @@ def config():
         model=settings.model,
         url="" if server else settings.url,
         ai_host=host if server else "",
+        no_thinking=settings.no_thinking,
         days=DAYS,
         server=server,
         supabase=cloud(),
@@ -227,19 +228,22 @@ def remove(uid: str, user=Depends(owner)):
 
 @app.post("/api/test")
 def test(cfg: ai.Settings | None = None, user=Depends(owner)):
+    active = ai.job_settings(cfg or ai.Settings())
+    answer = ai.call(
+        active, [{"role": "user", "content": "Ответь одним словом: готово"}]
+    )
     return {
-        "answer": ai.call(
-            ai.job_settings(cfg or ai.Settings()),
-            [{"role": "user", "content": "Ответь одним словом: готово"}],
-        )[:250]
+        "answer": answer[:250],
+        "warning": active._notice,
+        "reasoning": active._confirmed,
     }
 
 
 @app.post("/api/models")
 def models(cfg: ai.Settings, user=Depends(owner)):
-    if ai.server_mode():
-        raise HTTPException(403, "Модель выбирает администратор сервера")
-    return ai.call(cfg)
+    if ai.server_mode() and cfg.provider == "default":
+        raise HTTPException(403, "Выберите серверное или личное подключение")
+    return ai.call(ai.job_settings(cfg))
 
 
 def task(uid, req, refs, project=None):

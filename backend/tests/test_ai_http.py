@@ -60,7 +60,7 @@ def test_chat_compatible_provider(endpoint, monkeypatch):
         ai.transform(endpoint, rule, "Параметр 123", warnings, "Заголовок")
         == "Параметр 123"
     )
-    assert warnings == [] and len(calls) == 2
+    assert "отключение рассуждений" in warnings[0] and len(calls) == 2
 
 
 def test_invalid_models_address_has_no_chat_retry(endpoint, monkeypatch):

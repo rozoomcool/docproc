@@ -9,12 +9,13 @@ async function start(page) {
   await page.getByLabel('Название проекта').press('Enter');
   await page.getByRole('button', { name: 'Создать схему' }).last().click();
   await page.getByLabel('Название схемы').press('Enter');
+  await page.getByLabel('Итоговый файл').setInputFiles('static/samples/Руководство.docx');
   await page.getByRole('button', { name: 'Преобразование', exact: true }).click();
   const transform = page.locator('.transform');
   await expect(transform).toBeVisible();
   return transform;
 }
-async function result(page, action = 'Начать обработку') {
+async function result(page, action = 'Сформировать документ') {
   const download = page.waitForEvent('download');
   await page.getByText(action, { exact: true }).click();
   await page.getByText('Скачать', { exact: true }).first().click();
@@ -64,6 +65,7 @@ test('whole DOCX inputs share a transform, preserve media and reorder through JS
   await picker.getByText('Отмена').click();
   await t.getByLabel('Правило').selectOption('direct');
   await t.getByTitle('Добавить в итоговый документ').click();
+  await page.getByRole('dialog', { name: 'Выберите раздел' }).getByText('Введение').click();
   await expect(page.locator('.output .inrow')).toHaveCount(1);
   await rows.last().locator('.order-grip').press('Home');
   await expect(rows.first()).toContainText('Регламент.docx');
@@ -117,6 +119,7 @@ test('drop a file and a block from another file directly on a transformation', a
   await expect(page.locator('.docnode')).toHaveCount(2);
   await t.getByLabel('Правило').selectOption('direct');
   await t.getByTitle('Добавить в итоговый документ').click();
+  await page.getByRole('dialog', { name: 'Выберите раздел' }).getByText('Введение').click();
   await expect(page.locator('.react-flow__edge-path')).toHaveCount(3);
   await page.screenshot({ path: test.info().outputPath('mixed.png') });
   const doc = await result(page);
@@ -137,12 +140,10 @@ test('a single transform with two files fills one template section in the select
   await page.getByText('Подключить · 2').click();
   await t.getByLabel('Правило').selectOption('direct');
   await t.getByTitle('Добавить в итоговый документ').click();
+  await page.getByRole('dialog', { name: 'Выберите раздел' }).getByText('Введение').click();
   await page.getByText('Схема связей', { exact: true }).click();
-  await page.getByLabel('Итоговый файл').setInputFiles('static/samples/Руководство.docx');
   await expect(page.locator('[data-target="0"]')).toBeVisible();
-  await page.locator('.maprow.warn').click();
-  await page.getByRole('dialog').locator('select').last().selectOption('0');
-  await page.getByText('Сохранить', { exact: true }).click();
+  await expect(page.locator('.maprow.warn')).toHaveCount(0);
   await expect(page.locator('.wires g')).toHaveCount(2);
   await page.getByText('Холст', { exact: true }).click();
   await expect(page.locator('.output .section').first().locator('.inrow')).toHaveCount(1);
@@ -169,10 +170,13 @@ test('the bundled test kit restores scheme A and copies selected tables and pict
   await page
     .getByLabel('Файл схемы')
     .setInputFiles('../test materials/04_Схемы/A_Таблицы_и_рисунки.json');
-  await expect(page.locator('.waiting')).toBeVisible();
   await page
     .getByLabel('Исходные файлы')
     .setInputFiles('../test materials/01_Исходники/03_Отчёты_900.docx');
+  await expect(page.locator('.waiting')).toBeVisible();
+  await page
+    .getByLabel('Итоговый файл')
+    .setInputFiles('../test materials/02_Шаблоны/08_Итоговый_документ_4.docx');
   await expect(page.locator('.output .inrow')).toHaveCount(4);
   const doc = await result(page);
   expect(doc.tables).toBe(2);

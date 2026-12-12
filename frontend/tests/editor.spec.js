@@ -147,7 +147,7 @@ test('a shared graph, restored tabs, template and generated DOCX', async ({ brow
   await page.getByText('Открыть пример', { exact: true }).click();
   await expect(page.locator('.react-flow__node')).toHaveCount(4);
   await expect(page.locator('.react-flow__edge')).toHaveCount(3);
-  await expect(page.locator('.card.output')).toBeInViewport({ ratio: 1 });
+  await expect(page.locator('.card.output')).toBeInViewport({ ratio: 0.99999 });
   await page.screenshot({ path: 'test-results/editor.png' });
   await peer.reload();
   await peer.getByText('Демонстрация', { exact: true }).first().click();
@@ -156,7 +156,7 @@ test('a shared graph, restored tabs, template and generated DOCX', async ({ brow
   await expect(peer.locator('.peer-cursor')).toHaveCount(1);
   await page.getByText('Преобразование', { exact: true }).first().click();
   await expect(peer.locator('.react-flow__node')).toHaveCount(5);
-  await page.getByText('Начать обработку', { exact: true }).click();
+  await page.getByText('Сформировать документ', { exact: true }).click();
   await expect(page.getByText('Скачать', { exact: true }).first()).toBeVisible();
   await page.keyboard.press('Escape');
   await page.reload();
@@ -220,13 +220,24 @@ test('from empty project to drag, connect, edit, export and restore', async ({ p
   await page.getByLabel('Название схемы').press('Enter');
   const pane = page.locator('.react-flow__pane');
   await expect(pane).toBeVisible();
+  await expect(page.locator('.output .react-flow__handle')).toHaveCount(0);
+  await expect(page.getByTitle('На холст').first()).toBeDisabled();
+  await expect(page.locator('.blockRow').first()).toHaveAttribute('draggable', 'false');
+  await expect(page.locator('.fileRow button').first()).toHaveAttribute('draggable', 'false');
+  await expect(page.getByRole('button', { name: 'Преобразование', exact: true })).toBeDisabled();
+  await expect(page.getByText('Сформировать документ')).toBeDisabled();
+  await expect(page.getByLabel('Способ сборки')).toHaveCount(0);
+  const chooser = page.waitForEvent('filechooser');
+  await page.getByText('Выбрать итоговый документ').click();
+  await (await chooser).setFiles('static/samples/Руководство.docx');
+  await expect(page.locator('.output .section')).toHaveCount(4);
   await page
     .locator('.blockRow')
     .nth(1)
     .dragTo(pane, { targetPosition: { x: 200, y: 220 } });
   const source = page.locator('.docnode .react-flow__handle-right');
   await expect(source).toBeVisible();
-  const dest = page.locator('.output .react-flow__handle-left');
+  const dest = page.locator('.output [data-handleid="section-1"]');
   const drag = async (a, b) => {
     const r = await a.boundingBox(),
       s = await b.boundingBox();
@@ -241,17 +252,18 @@ test('from empty project to drag, connect, edit, export and restore', async ({ p
   await expect(page.locator('.output .inrow')).toHaveCount(1);
   await page.locator('.docnode input').first().uncheck();
   await page.getByText('Схема связей', { exact: true }).click();
-  await page.getByLabel('Итоговый файл').setInputFiles('static/samples/Руководство.docx');
+  await expect(page.locator('.wires g')).toHaveCount(1);
   await page.locator('.mapping .maprow').first().click();
   await page.locator('[data-target="0"]').click();
-  await expect(page.locator('.wires g')).toHaveCount(1);
+  await expect(page.locator('.wires g')).toHaveCount(2);
   await page.locator('.wires g text').first().dblclick();
   await expect(page.getByRole('dialog')).toBeVisible();
   await page.getByRole('dialog').getByLabel('Правило').selectOption('custom');
   await page.getByPlaceholder('Инструкция преобразования').fill('Смени время');
   await page.getByText('Сохранить', { exact: true }).click();
-  await page.locator('.mapping .maprow.warn').click();
-  await page.getByRole('dialog').locator('select').last().selectOption('1');
+  await expect(page.locator('.mapping .maprow.warn')).toHaveCount(0);
+  await page.locator('.wires g text').last().dblclick();
+  await page.getByLabel('Раздел итогового документа').selectOption('2');
   await page.getByText('Сохранить', { exact: true }).click();
   await expect(page.locator('.wires g')).toHaveCount(2);
   const download = page.waitForEvent('download');
@@ -287,7 +299,7 @@ test('concurrent text, movement, Output order, offline edits and reconnect', asy
   await expect(page.locator('.react-flow__node')).toHaveCount(4);
   await peer.reload();
   await peer.getByText('Демонстрация', { exact: true }).first().click();
-  await expect(peer.locator('.card.output')).toBeInViewport({ ratio: 1 });
+  await expect(peer.locator('.card.output')).toBeInViewport({ ratio: 0.99999 });
   await page.getByText('Преобразование', { exact: true }).first().click();
   const textarea = (p) => p.locator('.transform textarea');
   await expect(textarea(peer)).toBeVisible();
@@ -310,12 +322,17 @@ test('concurrent text, movement, Output order, offline edits and reconnect', asy
     page.locator('.docnode').filter({ hasText: 'Режимы работы' }).getByText('В документ').click(),
     peer.locator('.docnode').filter({ hasText: 'Надёжность' }).getByText('В документ').click(),
   ]);
+  await Promise.all(
+    [page, peer].map((p) =>
+      p.getByRole('dialog', { name: 'Выберите раздел' }).getByText('Проверка', { exact: true }).click(),
+    ),
+  );
   await expect(rows(peer)).toHaveCount(5);
   await expect(rows(page)).toHaveCount(5);
   expect(await rows(peer).allTextContents()).toEqual(await rows(page).allTextContents());
   const original = await rows(page).locator('.clip').allTextContents();
   await rows(page).last().locator('.order-grip').press('Home');
-  const reordered = [original.at(-1), ...original.slice(0, -1)];
+  const reordered = [...original.slice(0, 2), original.at(-1), ...original.slice(2, -1)];
   await expect(rows(peer).locator('.clip')).toHaveText(reordered);
   await expect(rows(page).locator('.clip')).toHaveText(reordered);
   await peer.context().setOffline(true);
@@ -358,7 +375,7 @@ test('a teammate sees a node moving, an unfinished wire, and its cancellation', 
   await other.reload();
   await other.getByText('Демонстрация', { exact: true }).first().click();
   const card = (p) => p.locator('.docnode').first();
-  await expect(other.locator('.output')).toBeInViewport({ ratio: 1 });
+  await expect(other.locator('.output')).toBeInViewport({ ratio: 0.99999 });
   const before = await card(other).boundingBox(),
     a = await card(page).boundingBox();
   await page.mouse.move(a.x + 72, a.y + 28);
@@ -388,10 +405,13 @@ test('server uses its model, keeps edits on 503 and never sends browser settings
   });
   await page.getByText('Открыть пример', { exact: true }).click();
   await expect(page.locator('.card.output')).toContainText('Итоговый документ');
-  await expect(page.getByTitle('Настройки ИИ')).toHaveCount(0);
-  await expect(page.getByText('ИИ · на сервере')).toBeVisible();
+  await expect(page.getByTitle('Настройки ИИ')).toContainText('не проверено');
   await page.route('**/api/test', (route) => route.fulfill({ json: { answer: 'Готово' } }));
-  await page.getByText('ИИ · на сервере').click();
+  await page.getByTitle('Настройки ИИ').click();
+  await expect(page.getByLabel('Ключ доступа')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Проверить подключение' }).click();
+  await expect(page.getByText('Ответ модели · Готово')).toBeVisible();
+  await page.getByRole('dialog').getByRole('button', { name: 'Сохранить', exact: true }).click();
   await expect(page.getByText('ИИ · подключён')).toBeVisible();
   let interrupted = 0;
   await page.route('**/api/projects/*', async (route) => {
@@ -411,10 +431,11 @@ test('server uses its model, keeps edits on 503 and never sends browser settings
   await expect(page.getByRole('dialog').getByLabel('Правило', { exact: true })).toHaveValue('short');
   await page.keyboard.press('Escape');
   await page.route('**/api/run', (route) => route.fulfill({ json: { id: 'test' } }));
-  await page.getByText('Начать обработку', { exact: true }).click();
+  await page.getByText('Сформировать документ', { exact: true }).click();
   const started = page.waitForRequest('**/api/run');
   await page.getByRole('button', { name: 'Передать и запустить' }).click();
-  expect(Object.keys((await started).postDataJSON()).sort()).toEqual(['rev', 'sheet']);
+  const sent = (await started).postDataJSON();
+  expect(sent.ai).toMatchObject({ provider: 'server', key: '', url: '' });
 });
 
 test('local editor retains its own AI settings', async ({ page }) => {

@@ -38,19 +38,35 @@ for (const shared of [false, true])
             ['s2', 'output'],
             ['b', 'output'],
           ];
+      const sections = ['Введение', 'Условия запуска', 'Проверка', 'Восстановление'];
+      let dest = 0;
       const edges = links.map(([source, target], i) => ({
         source,
         target,
         id: 'e' + i,
         rule: 'direct',
+        section:
+          target === 'output'
+            ? { title: sections[shared ? dest : 0], index: shared ? dest++ : 0 }
+            : null,
       }));
-      const graph = { name: 'Ветки', version: 2, mode: 'new', count: 1, nodes, edges, x: 780, y: 40 };
+      const graph = {
+        name: 'Ветки',
+        version: 2,
+        mode: 'template',
+        count: 1,
+        nodes,
+        edges,
+        x: 780,
+        y: 40,
+      };
       await page.getByLabel('Файл схемы').setInputFiles({
         name: 'Ветки.json',
         mimeType: 'application/json',
         buffer: Buffer.from(JSON.stringify(graph)),
       });
       await expect(page.locator('.waiting')).toBeVisible();
+      await page.getByLabel('Итоговый файл').setInputFiles('static/samples/Руководство.docx');
       await page.getByLabel('Исходные файлы').setInputFiles('static/samples/Техническое задание.docx');
       const paths = page.locator('.react-flow__edge-path');
       await expect(paths).toHaveCount(edges.length);
@@ -101,7 +117,7 @@ for (const shared of [false, true])
       await align();
       await expect(rows).toHaveText(before);
       await page.locator('.output .order-grip').last().press('Home');
-      const reordered = [before.at(-1), ...before.slice(0, -1)];
+      const reordered = shared ? before : [before.at(-1), ...before.slice(0, -1)];
       await expect(rows).toHaveText(reordered);
       await align();
       await expect(rows).toHaveText(reordered);

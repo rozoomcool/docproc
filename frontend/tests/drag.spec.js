@@ -36,12 +36,12 @@ async function openGraph(page, n, blocks, template) {
     source: id,
     target: 'output',
     rule: 'direct',
-    section: template ? { title, index } : null,
+    section: template ? { title, index } : { title: 'Введение', index: 0 },
   }));
   const data = {
     name: 'Холст',
     version: 2,
-    mode: template ? 'template' : 'new',
+    mode: 'template',
     count: 1,
     nodes,
     edges,
@@ -55,7 +55,9 @@ async function openGraph(page, n, blocks, template) {
     buffer: Buffer.from(JSON.stringify(data)),
   });
   await expect(page.locator('.waiting')).toBeVisible();
-  if (template) await page.getByLabel('Итоговый файл').setInputFiles(fixture(n));
+  await page
+    .getByLabel('Итоговый файл')
+    .setInputFiles(template ? fixture(n) : 'static/samples/Руководство.docx');
   const started = performance.now();
   await page.getByLabel('Исходные файлы').setInputFiles(input);
   await expect(page.locator('.waiting')).toHaveCount(0, { timeout: 45000 });
@@ -159,7 +161,7 @@ for (const n of (process.env.DRAG_BENCH || '').split(',').filter(Boolean).map(Nu
 }
 
 test('a group drag moves just the selection, keeps links and persists once', async ({ page }) => {
-  await openGraph(page, 3, 1000, false);
+  await openGraph(page, 3, 1000, true);
   const items = page.locator('.docnode');
   await expect(items.first()).toBeInViewport({ ratio: 1 });
   await expect(page.locator('.react-flow__edge')).toHaveCount(3);
@@ -250,7 +252,9 @@ test('moving Output keeps its links anchored through a save and reload', async (
 async function checkPorts(page, names) {
   const rows = page.locator('.output .inrow');
   await expect(rows.locator('.clip')).toHaveText(names);
-  await expect(page.locator('.output .next-input .react-flow__handle')).toHaveCount(1);
+  const sections = await page.locator('.output .section').count();
+  await expect(page.locator('.output .next-input .react-flow__handle')).toHaveCount(sections);
+  await expect(page.locator('.output [data-handleid="append"]')).toHaveCount(0);
   await expect
     .poll(() =>
       rows.evaluateAll((rows) => {
@@ -326,14 +330,14 @@ test('separate Output ports follow drag, buttons and numbers through save, expor
   await checkPorts(page, [b, a, c]);
   await rows.first().locator('.order-grip').press('ArrowDown');
   await checkPorts(page, [a, b, c]);
-  // Opening the mapping view before a template is uploaded must not lock the order.
-  await page.getByLabel('Способ сборки').selectOption('template');
+  await expect(page.getByLabel('Способ сборки')).toHaveCount(0);
+  await expect(page.getByLabel('Порядок блоков', { exact: true })).toHaveValue('manual');
   await expect(page.locator('.output .warn')).toHaveCount(0);
   const number = rows.last().locator('.order-number');
   await number.fill('1');
   await number.press('Enter');
   await checkPorts(page, [c, a, b]);
-  await page.getByLabel('Способ сборки').selectOption('new');
+  await expect(page.locator('.output .section')).toHaveCount(4);
   await checkPorts(page, [c, a, b]);
   expect(await output.evaluate((e) => e.style.transform)).toBe(position);
   await expect(page.locator('footer')).toContainText('Сохранено');
@@ -344,7 +348,7 @@ test('separate Output ports follow drag, buttons and numbers through save, expor
   await page.getByLabel('Файл схемы').setInputFiles(await (await file).path());
   await expect(page.locator('.tab')).toHaveCount(2);
   await checkPorts(page, [c, a, b]);
-  await page.getByText('Начать обработку', { exact: true }).click();
+  await page.getByText('Сформировать документ', { exact: true }).click();
   const download = page.waitForEvent('download');
   await page.getByText('Скачать', { exact: true }).click();
   const text = execFileSync(
@@ -380,14 +384,135 @@ test('disconnect, reconnect and multiple wires to one template section use disti
   await connectTo(page.locator('.output [data-handleid="section-0"]'));
   await expect(page.locator('.output .section').first().locator('.inrow')).toHaveCount(2);
   await checkPorts(page, [a, b, c]);
-  await page.getByLabel('Способ сборки').selectOption('new');
+  await expect(page.locator('.output [data-handleid="append"]')).toHaveCount(0);
+  await rows.nth(1).locator('.order-grip').press('Home');
+  await checkPorts(page, [b, a, c]);
+  await expect(rows.last().locator('.order-number')).toHaveValue('1');
+  await rows.first().locator('button.clip').click();
+  await page.getByLabel('Раздел итогового документа').selectOption('2');
+  await page.getByText('Сохранить', { exact: true }).click();
   await checkPorts(page, [a, c, b]);
-  await rows.last().getByTitle('Отключить').click();
-  await checkPorts(page, [a, c]);
-  await connectTo(page.locator('.output [data-handleid="append"]'));
+  await expect(rows.last().locator('.order-number')).toHaveValue('2');
+  await expect(page.locator('footer')).toContainText('Сохранено');
+  await page.reload();
   await checkPorts(page, [a, c, b]);
-  await expect(rows.last().locator('.order-number')).toHaveValue('3');
-  await page.getByLabel('Способ сборки').selectOption('template');
-  await expect(page.locator('.output .warn')).toBeVisible();
-  await checkPorts(page, [a, c, b]);
+});
+
+test('required DOCX, direct drop, section buttons, order in a downloaded DOCX and replacement', async ({
+  page,
+}) => {
+  const errors = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  await page.goto(base);
+  await page.getByText('Новый проект', { exact: true }).click();
+  await page.getByLabel('Название проекта').fill('Разделы');
+  await page.getByLabel('Название проекта').press('Enter');
+  await page.getByText('Создать схему', { exact: true }).click();
+  await page.getByLabel('Название схемы').press('Enter');
+  await page.getByLabel('Исходные файлы').setInputFiles(fixture(5));
+  const library = page.locator('.blockRow');
+  const output = page.locator('.card.output');
+  const sections = output.locator('.section');
+  const first = sections.first();
+  const second = sections.nth(1);
+  const run = page.getByText('Сформировать документ', { exact: true });
+  await expect(library).toHaveCount(5);
+  await expect(library.first().getByTitle('На холст')).toBeDisabled();
+  await expect(run).toBeDisabled();
+  await library.first().getByTitle('Исходный текст').click();
+  await expect(page.getByRole('dialog')).toContainText('Содержимое блока 1');
+  await page.keyboard.press('Escape');
+  await page.getByLabel('Итоговый файл').setInputFiles(fixture(0));
+  await expect(page.getByText(/В итоговом DOCX нет разделов/)).toBeVisible();
+  await expect(library.first().getByTitle('На холст')).toBeDisabled();
+  await page.getByLabel('Итоговый файл').setInputFiles('static/samples/Руководство.docx');
+  await expect(sections).toHaveCount(4);
+  await first.locator('.next-label').click();
+  const picker = page.getByRole('dialog');
+  await picker.getByLabel('Поиск').fill('Раздел 4');
+  await picker.getByText('Раздел 4').click();
+  await checkPorts(page, ['Раздел 4']);
+  await library.nth(2).dragTo(second.locator('.next-label'));
+  await library.nth(1).dragTo(first.locator('.next-label'));
+  await checkPorts(page, ['Раздел 2', 'Раздел 4', 'Раздел 3']);
+  await expect(page.getByLabel('Порядок блоков', { exact: true })).toHaveValue('source');
+  await page.getByLabel('Порядок блоков', { exact: true }).selectOption('manual');
+  await checkPorts(page, ['Раздел 2', 'Раздел 4', 'Раздел 3']);
+  await first.locator('.order-grip').last().press('Home');
+  await checkPorts(page, ['Раздел 4', 'Раздел 2', 'Раздел 3']);
+  await expect(page.locator('.docnode')).toHaveCount(3);
+  await expect(first.locator('.react-flow__handle')).toHaveCount(3);
+  await expect(second.locator('.react-flow__handle')).toHaveCount(2);
+  const add = page.locator('.docnode').filter({ hasText: 'Раздел 3' }).getByText('В документ');
+  await add.click();
+  await picker.getByLabel('Поиск').fill('Введение');
+  await page.keyboard.press('Escape');
+  await checkPorts(page, ['Раздел 4', 'Раздел 2', 'Раздел 3']);
+  await first.locator('.next-label').click();
+  await picker.getByText('Раздел 3').click();
+  await checkPorts(page, ['Раздел 4', 'Раздел 2', 'Раздел 3', 'Раздел 3']);
+  const grip = first.locator('.order-grip');
+  await grip.last().dragTo(grip.first());
+  const order = ['Раздел 3', 'Раздел 4', 'Раздел 2', 'Раздел 3'];
+  await checkPorts(page, order);
+  const save = page.waitForEvent('download');
+  await page.getByText('Сохранить схему').click();
+  await page.getByLabel('Файл схемы').setInputFiles(await (await save).path());
+  await expect(page.locator('.tab')).toHaveCount(2);
+  await checkPorts(page, order);
+  await expect(page.locator('footer')).toContainText('Сохранено');
+  await page.reload();
+  await checkPorts(page, order);
+  await run.click();
+  const download = page.waitForEvent('download');
+  await page.getByText('Скачать', { exact: true }).first().click();
+  const text = execFileSync(
+    process.env.DOCPROC_PYTHON,
+    [
+      '-c',
+      'import sys,docx; print(" ".join(p.text for p in docx.Document(sys.argv[1]).paragraphs))',
+      await (await download).path(),
+    ],
+    { encoding: 'utf8' },
+  );
+  expect(text).toMatch(/Введение.*блока 3.*блока 4.*блока 2.*Условия запуска.*блока 3.*Проверка/);
+  await page.keyboard.press('Escape');
+  await page.getByLabel('Итоговый файл').setInputFiles('static/samples/Техническое задание.docx');
+  await expect(output.locator('.warn')).toBeVisible();
+  await expect(page.locator('footer')).toContainText('Сохранено');
+  await page.reload();
+  await expect(output.locator('.warn')).toBeVisible();
+  await expect(output.locator('.inrow')).toHaveCount(4);
+  await expect(run).toBeDisabled();
+  await output.locator('.inrow button.clip').first().click();
+  await picker.getByLabel('Раздел итогового документа').selectOption('0');
+  await picker.getByText('Сохранить', { exact: true }).click();
+  await expect(first.locator('.inrow')).toHaveCount(1);
+  await expect(page.locator('footer')).toContainText('Сохранено');
+  expect(errors).toEqual([]);
+});
+
+test('searching one thousand sections keeps the new source visible and targets the last heading', async ({
+  page,
+}) => {
+  await page.goto(base);
+  await page.getByText('Новый проект', { exact: true }).click();
+  await page.getByLabel('Название проекта').fill('Справочник');
+  await page.getByLabel('Название проекта').press('Enter');
+  await page.getByText('Создать схему', { exact: true }).click();
+  await page.getByLabel('Название схемы').press('Enter');
+  await page.getByLabel('Итоговый файл').setInputFiles(fixture(1000));
+  await expect(page.locator('.section .next-input')).toHaveCount(1000);
+  await page.getByLabel('Исходные файлы').setInputFiles('static/samples/Регламент.docx');
+  await page.getByTitle('На холст').first().click();
+  const source = page.locator('.docnode');
+  await expect(source).toBeInViewport({ ratio: 0.99999 });
+  await source.getByText('В документ').click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByLabel('Поиск').fill('Раздел 1000');
+  await dialog.getByText('Раздел 1000').click();
+  await expect(page.locator('.section').last().locator('.inrow')).toContainText('Первый запуск');
+  await expect(page.locator('.output .next-input .react-flow__handle')).toHaveCount(1000);
+  await expect(source).toBeInViewport({ ratio: 0.99999 });
+  await expect(page.locator('footer')).toContainText('Сохранено');
 });

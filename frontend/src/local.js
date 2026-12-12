@@ -29,7 +29,13 @@ export async function inspect(file) {
     return false;
   }
   const result = [];
-  for (const el of all(parse(zip['word/document.xml']), 'body')[0]?.children || []) {
+  function* items(root) {
+    for (const el of root?.children || []) {
+      if (['sdt', 'sdtContent', 'customXml', 'ins', 'moveTo'].includes(el.localName)) yield* items(el);
+      else yield el;
+    }
+  }
+  for (const el of items(all(parse(zip['word/document.xml']), 'body')[0])) {
     const t = all(el, 't')
       .map((n) => n.textContent)
       .join('')

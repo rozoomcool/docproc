@@ -1,20 +1,22 @@
 """Flat heading index and non-destructive WordprocessingML assembly."""
 
+import re
 from collections import defaultdict
 from copy import deepcopy
 from dataclasses import dataclass, field
-import re
-from zipfile import ZipFile
 from uuid import uuid4
+from zipfile import ZipFile
 
 from docx import Document
+from docx.enum.text import WD_ALIGN_PARAGRAPH
+from docx.opc.constants import RELATIONSHIP_TYPE as RT
+from docx.opc.packuri import PackURI
+from docx.opc.part import Part
 from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
-from docx.opc.constants import RELATIONSHIP_TYPE as RT
-from docx.opc.part import Part
-from docx.opc.packuri import PackURI
-from docx.shared import Pt, Cm
-from docx.enum.text import WD_ALIGN_PARAGRAPH
+from docx.shared import Cm, Pt
+from docx.text.paragraph import Paragraph
+from lxml import etree
 
 
 def w(tag):
@@ -81,6 +83,47 @@ class Block:
             yield "text", "\n\n".join(buf)
 
 
+def body_items(container):
+    for el in container:
+        if el.tag == w("sdt"):
+            content = el.find(w("sdtContent"))
+            if content is not None:
+                yield from body_items(content)
+        elif el.tag in (w("customXml"), w("ins"), w("moveTo")):
+            yield from body_items(el)
+        else:
+            yield el
+
+
+def list_number(number, fmt):
+    if fmt in ("upperRoman", "lowerRoman") and 0 < number < 4000:
+        token = ""
+        for value, symbol in [
+            (1000, "M"),
+            (900, "CM"),
+            (500, "D"),
+            (400, "CD"),
+            (100, "C"),
+            (90, "XC"),
+            (50, "L"),
+            (40, "XL"),
+            (10, "X"),
+            (9, "IX"),
+            (5, "V"),
+            (4, "IV"),
+            (1, "I"),
+        ]:
+            times, number = divmod(number, value)
+            token += symbol * times
+        return token if fmt == "upperRoman" else token.lower()
+    if fmt in ("upperLetter", "lowerLetter") and number > 0:
+        repeats, index = divmod(number - 1, 26)
+        return chr((65 if fmt == "upperLetter" else 97) + index) * (repeats + 1)
+    if fmt == "decimalZero":
+        return str(number).zfill(2)
+    return str(number)
+
+
 class Source:
     def __init__(self, path):
         with ZipFile(path) as z:
@@ -117,6 +160,7 @@ class Source:
                         value(e, "lvlText"),
                         int(value(e, "start", "1")),
                         value(e, "pStyle"),
+                        value(e, "numFmt", "decimal"),
                     ]
                     for e in base.findall(w("lvl"))
                 }
@@ -178,8 +222,9 @@ class Source:
         return (
             re.sub(
                 r"%([1-9])",
-                lambda m: str(
-                    c.get(int(m[1]) - 1, levs.get(int(m[1]) - 1, ["", 1])[1])
+                lambda m: list_number(
+                    c.get(int(m[1]) - 1, levs.get(int(m[1]) - 1, ["", 1])[1]),
+                    levs.get(int(m[1]) - 1, ["", 1, "", "decimal"])[3],
                 ),
                 levs[idx][0],
             )
@@ -197,12 +242,14 @@ class Source:
             name = self.info[sid][0]
             if re.match(r"^(toc|оглавление)\s*\d", name, re.I):
                 t = text(p)
-                m = re.match(r"^(\d+(?:\.\d+)*)\.?\s+(.+?)(?:\t+\d+)?$", t)
+                m = re.match(
+                    r"^((?:\d+|[IVXLCDMivxlcdm]+)(?:\.\d+)*)\.?\s+(.+?)(?:\t+\d+)?$", t
+                )
                 if m:
                     toc[norm(m[2])].append(m[1])
         block = None
         pending = False
-        for e in body:
+        for e in body_items(body):
             if e.tag == w("tbl"):
                 first = next(
                     (norm(text(cell)) for cell in e.iter(w("tc")) if text(cell)), ""
@@ -261,8 +308,10 @@ class Source:
             elif re.match(r"^таблица\s*\d", t, re.I):
                 parts.append(("caption", e))
             else:
-                if nid and nid != "0":
-                    t = "– " + re.sub(r"^[-•–—]\s*", "", t)
+                if (nid and nid != "0") or re.match(
+                    r"^(?:[-•–—▪◦*]|\d{1,3}[.)])\s+", t
+                ):
+                    t = "– " + re.sub(r"^(?:[-•–—▪◦*]|\d{1,3}[.)])\s*", "", t)
                 parts.append(("text", t))
         for b in self.blocks:
             b.parts = [
@@ -270,10 +319,31 @@ class Source:
             ]
 
 
+# Some producers append borders and shading after the last allowed child.
+# Reorder only properties of newly copied tables, preserving their values.
+PROPERTY_ORDER = {
+    w("tblBorders"): "top start left bottom end right insideH insideV",
+    w("tcBorders"): "top start left bottom end right insideH insideV tl2br tr2bl",
+    w(
+        "tblPr"
+    ): "tblStyle tblpPr tblOverlap bidiVisual tblStyleRowBandSize tblStyleColBandSize tblW jc tblCellSpacing tblInd tblBorders shd tblLayout tblCellMar tblLook tblCaption tblDescription tblPrChange",
+    w(
+        "tcPr"
+    ): "cnfStyle tcW gridSpan hMerge vMerge tcBorders shd noWrap tcMar textDirection tcFitText vAlign hideMark headers cellIns cellDel cellMerge tcPrChange",
+}
+PROPERTY_ORDER = {
+    tag: {w(name): i for i, name in enumerate(names.split())}
+    for tag, names in PROPERTY_ORDER.items()
+}
+
+
 class Writer:
     def __init__(self, target):
         self.target = target
         self.doc = target.doc
+        zoom = self.doc.settings.element.find(w("zoom"))
+        if zoom is not None and zoom.get(w("percent")) is None:
+            zoom.set(w("percent"), "100")
         self.ids = {
             value(s, "name").casefold(): i
             for i, s in target.styles.items()
@@ -281,15 +351,28 @@ class Writer:
         }
         self.used = set(target.styles)
         self.media = {}
-        self.next_id = max(
-            [0]
-            + [
-                int(e.get("id"))
-                for e in self.doc.element.iter()
-                if e.tag.endswith(("}docPr", "}cNvPr"))
-                and (e.get("id") or "").isdigit()
-            ]
-        )
+        self.next_id = 0
+        self.numbered = {
+            sid for sid in target.styles if target.style(sid)[2] not in ("", "0")
+        }
+        for part in self.doc.part.package.parts:
+            if not str(part.partname).startswith("/word/") or not str(
+                part.partname
+            ).endswith(".xml"):
+                continue
+            root = getattr(part, "element", None)
+            if root is None:
+                root = etree.fromstring(
+                    part.blob,
+                    parser=etree.XMLParser(resolve_entities=False, no_network=True),
+                )
+            for el in root.iter():
+                if (
+                    isinstance(el.tag, str)
+                    and el.tag.endswith(("}docPr", "}cNvPr"))
+                    and (el.get("id") or "").isdigit()
+                ):
+                    self.next_id = max(self.next_id, int(el.get("id")))
 
     def map_style(self, src, sid):
         s = src.styles.get(sid)
@@ -319,16 +402,45 @@ class Writer:
             return self.doc.part.relate_to(
                 rel.target_ref, RT.HYPERLINK, is_external=True
             )
-        if rel.reltype != RT.IMAGE:
-            raise ValueError(
-                "Встроенная диаграмма или OLE-объект не поддерживается. Вставьте как рисунок."
+        if rel.reltype.rsplit("/", 1)[-1] not in {
+            "image",
+            "chart",
+            "chartEx",
+            "diagramData",
+            "diagramLayout",
+            "diagramQuickStyle",
+            "diagramColors",
+            "oleObject",
+            "package",
+        }:
+            raise ValueError("Неизвестный тип вложенного объекта DOCX")
+        return self.doc.part.relate_to(self.copy_part(rel.target_part), rel.reltype)
+
+    def copy_part(self, part):
+        # Keep relationship ids inside chart XML and its embedded workbook.
+        if part in self.media:
+            return self.media[part]
+        if (
+            "vba" in part.content_type.lower()
+            or "macroenabled" in part.content_type.lower()
+        ):
+            raise ValueError("Вложение с макросами не поддерживается")
+        directory = str(part.partname).rsplit("/", 1)[0]
+        name = PackURI(directory + "/" + uuid4().hex + "." + part.partname.ext)
+        copy = Part(name, part.content_type, part.blob, self.doc.part.package)
+        self.media[part] = copy
+        for rel in part.rels.values():
+            if rel.is_external and rel.reltype != RT.HYPERLINK:
+                raise ValueError(
+                    "Вложение требует внешнего файла. Встройте его в исходный DOCX."
+                )
+            copy.load_rel(
+                rel.reltype,
+                rel.target_ref if rel.is_external else self.copy_part(rel.target_part),
+                rel.rId,
+                rel.is_external,
             )
-        part = rel.target_part
-        if part not in self.media:
-            name = PackURI("/word/media/" + uuid4().hex + "." + part.partname.ext)
-            copy = Part(name, part.content_type, part.blob, self.doc.part.package)
-            self.media[part] = self.doc.part.relate_to(copy, RT.IMAGE)
-        return self.media[part]
+        return copy
 
     def object(self, src, el):
         node = deepcopy(el)
@@ -365,23 +477,50 @@ class Writer:
                     )
                     and rid
                 ):
-                    x.set(key, self.relationship(src, rid))
+                    if key.endswith("}link") and x.get(qn("r:embed")):
+                        del x.attrib[key]
+                    else:
+                        x.set(key, self.relationship(src, rid))
+        for shade in node.iter(w("shd")):
+            if shade.get(w("val")) is None:
+                shade.set(w("val"), "clear")
+        for prop in node.iter(*PROPERTY_ORDER):
+            order = PROPERTY_ORDER[prop.tag]
+            prop[:] = sorted(prop, key=lambda item: order.get(item.tag, 999))
+        for para in node.iter(w("p")):
+            if value(para, "pPr/pStyle") in self.numbered:
+                para.get_or_add_pPr().get_or_add_numPr().get_or_add_numId().val = 0
+        if node.tag == w("p") and text(node):
+            self.format_text(Paragraph(node, self.doc))
+            for r in node.iter(w("r")):
+                if not graphic(r):
+                    from docx.text.run import Run
+
+                    self.format_run(Run(r, None))
+            for t in node.iter(w("t")):
+                if t.text:
+                    t.text = t.text.replace("—", "–")
         return node
 
     def paragraph(self, t):
         p = self.doc.add_paragraph()
+        self.format_text(p)
+        self.format_run(p.add_run(t.strip().replace("—", "–")))
+        return p._p
+
+    def format_text(self, p):
         f = p.paragraph_format
         f.line_spacing = Pt(18)
         f.left_indent = f.right_indent = f.space_before = f.space_after = Pt(0)
         f.first_line_indent = Cm(1.25)
         p.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
-        r = p.add_run(t.strip().replace("—", "–"))
+
+    def format_run(self, r):
         r.font.name = "Times New Roman"
         r.font.size = Pt(14)
         fonts = r._r.rPr.rFonts
         for k in ("cs", "eastAsia"):
             fonts.set(w(k), "Times New Roman")
-        return p._p
 
     def insert(self, idx, parts):
         b = self.target.blocks[idx]
@@ -410,7 +549,11 @@ class Writer:
                 anchor.addnext(tail)
         for kind, data, src in parts:
             nodes = (
-                [self.paragraph(line) for line in data.splitlines() if line.strip()]
+                [
+                    self.paragraph(line)
+                    for line in re.split(r"\n\n+|\n(?=– )", data)
+                    if line.strip()
+                ]
                 if kind == "text"
                 else [self.object(src, x) for x in data]
             )

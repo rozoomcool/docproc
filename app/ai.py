@@ -30,6 +30,23 @@ class Settings(BaseModel):
     no_thinking: bool = True
 
 
+def server_mode():
+    return os.getenv("SERVER") == "1"
+
+
+def server_settings():
+    return Settings(
+        url=os.getenv("AI_URL", "http://127.0.0.1:11434/v1").strip(),
+        model=os.getenv("AI_MODEL", "qwen3:8b").strip(),
+        key=os.getenv("AI_KEY", "").strip(),
+        no_thinking=os.getenv("AI_NO_THINKING", "1") != "0",
+    )
+
+
+def job_settings(settings):
+    return server_settings() if server_mode() else settings
+
+
 class Input(BaseModel):
     doc: str = Field(pattern="^[0-9a-f]{32}$")
     block: int = Field(ge=0)
@@ -53,7 +70,11 @@ class Request(BaseModel):
 
 def endpoint(cfg):
     raw = cfg.url.strip().rstrip("/").removesuffix("/chat/completions")
-    u = urlsplit(raw)
+    try:
+        u = urlsplit(raw)
+        _ = u.port
+    except ValueError:
+        raise ValueError("Проверьте адрес службы ИИ и номер порта") from None
     if (
         not u.hostname
         or u.username
@@ -62,15 +83,17 @@ def endpoint(cfg):
         or u.fragment
         or u.scheme not in ("https", "http")
     ):
-        raise ValueError("Укажите базовый адрес API, например https://api.zukko.pro/v1")
-    if os.getenv("SERVER") == "1":
-        allow = os.getenv("AI_HOSTS", urlsplit(DEFAULT_URL).hostname or "").split(",")
-        if u.hostname not in allow or u.scheme != "https":
-            raise ValueError(
-                "Сервер принимает HTTPS только для разрешённых адресов AI_HOSTS"
-            )
-    elif u.scheme == "http" and u.hostname not in ("localhost", "127.0.0.1", "::1"):
-        raise ValueError("Для удалённого API требуется HTTPS")
+        raise ValueError("Проверьте адрес службы ИИ")
+    if server_mode():
+        if cfg.url != server_settings().url:
+            raise ValueError("Адрес службы ИИ задаёт администратор сервера")
+        hosts = {
+            h.strip().lower() for h in os.getenv("AI_HOSTS", "").split(",") if h.strip()
+        }
+        if hosts and u.hostname not in hosts:
+            raise ValueError("Сервер не разрешает этот адрес службы ИИ")
+    if u.scheme == "http" and u.hostname not in ("localhost", "127.0.0.1", "::1"):
+        raise ValueError("Для удалённой службы ИИ требуется HTTPS")
     return raw
 
 
@@ -109,7 +132,7 @@ def call(cfg, messages=None):
                 if r.status_code in (401, 403):
                     raise ValueError("ИИ отклонил ключ или доступ к модели")
                 if r.status_code == 404:
-                    raise ValueError("Адрес API или модель не найдены")
+                    raise ValueError("Адрес службы ИИ или модель не найдены")
                 if (
                     messages is not None
                     and r.status_code in (400, 422)
@@ -133,13 +156,13 @@ def call(cfg, messages=None):
                     answer = clean(data["choices"][0]["message"]["content"])
                 except (KeyError, IndexError, TypeError, ValueError):
                     raise ValueError(
-                        "ИИ вернул неожиданный формат. Нужен Chat Completions."
+                        "Служба ИИ вернула ответ в неподдерживаемом формате."
                     ) from None
                 if not answer:
                     raise ValueError("Получен пустой ответ от ИИ")
                 return answer
         except (httpx.InvalidURL, httpx.UnsupportedProtocol, UnicodeError):
-            raise ValueError("Проверьте адрес и ключ API") from None
+            raise ValueError("Проверьте адрес службы ИИ и ключ доступа") from None
         except httpx.TransportError:
             if attempt == 2:
                 raise ValueError(

@@ -9,10 +9,11 @@ from contextlib import asynccontextmanager, closing
 from pathlib import Path
 from threading import Event, RLock, Thread
 from uuid import uuid4
+from urllib.parse import urlsplit
 
 from fastapi import Depends, FastAPI, Form, Header, HTTPException, Request, UploadFile
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 
 from . import ai, build, graph
@@ -106,6 +107,8 @@ app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None
 
 @app.middleware("http")
 async def secure(request: Request, call_next):
+    if ai.server_mode() and request.url.path == "/legacy.html":
+        return RedirectResponse("/")
     if request.url.path.startswith("/api/"):
         origin = request.headers.get("origin")
         if origin and origin.split("://")[-1] != request.headers.get("host"):
@@ -148,11 +151,19 @@ owner = workspace.owner
 
 @app.get("/api/config")
 def config():
+    settings = ai.job_settings(ai.Settings())
+    server = ai.server_mode()
+    if server:
+        try:
+            host = urlsplit(ai.endpoint(settings)).hostname if settings.model else ""
+        except ValueError:
+            host = ""
     return dict(
-        model=ai.DEFAULT_MODEL,
-        url=ai.DEFAULT_URL,
+        model=settings.model,
+        url="" if server else settings.url,
+        ai_host=host if server else "",
         days=DAYS,
-        server=os.getenv("SERVER") == "1",
+        server=server,
         supabase=cloud(),
         publishable=os.getenv("SUPABASE_PUBLISHABLE_KEY", "") if cloud() else "",
     )
@@ -211,16 +222,19 @@ def remove(uid: str, user=Depends(owner)):
 
 
 @app.post("/api/test")
-def test(cfg: ai.Settings, user=Depends(owner)):
+def test(cfg: ai.Settings | None = None, user=Depends(owner)):
     return {
         "answer": ai.call(
-            cfg, [{"role": "user", "content": "Ответь одним словом: готово"}]
+            ai.job_settings(cfg or ai.Settings()),
+            [{"role": "user", "content": "Ответь одним словом: готово"}],
         )[:250]
     }
 
 
 @app.post("/api/models")
 def models(cfg: ai.Settings, user=Depends(owner)):
+    if ai.server_mode():
+        raise HTTPException(403, "Модель выбирает администратор сервера")
     return ai.call(cfg)
 
 
@@ -302,6 +316,7 @@ def task(uid, req, refs, project=None):
 def run(
     body: graph.Start, x_project: str = Header(), user=Depends(workspace.principal)
 ):
+    body.ai = ai.job_settings(body.ai)
     with lock:
         state = workspace.read(x_project, user)
         if state.rev != body.rev:
@@ -345,6 +360,7 @@ def run(
 
 @app.post("/api/jobs")
 def submit(req: ai.Request, user=Depends(owner)):
+    req.ai = ai.job_settings(req.ai)
     with lock:
         docs = {
             x["id"]: x

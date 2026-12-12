@@ -8,9 +8,11 @@ services:
     environment:
       JOBS: ${JOBS:-2}
       KEEP_DAYS: ${KEEP_DAYS:-30}
-      AI_URL: ${AI_URL:-https://api.zukko.pro/v1}
-      AI_MODEL: ${AI_MODEL:-deepseek-v4.1-flash-1017}
-      AI_HOSTS: ${AI_HOSTS:-api.zukko.pro}
+      AI_URL: ${AI_URL:-}
+      AI_MODEL: ${AI_MODEL:-}
+      AI_HOSTS: ${AI_HOSTS:-}
+      AI_KEY: ${AI_KEY:-}
+      AI_NO_THINKING: ${AI_NO_THINKING:-1}
       SUPABASE_URL: ${SUPABASE_URL:-}
       SUPABASE_PUBLISHABLE_KEY: ${SUPABASE_PUBLISHABLE_KEY:-}
       SUPABASE_SECRET_KEY: ${SUPABASE_SECRET_KEY:-}

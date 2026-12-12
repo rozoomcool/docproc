@@ -136,6 +136,35 @@ function Login({ done }) {
     </main>
   );
 }
+
+function ServerAI() {
+  const [state, setState] = useState(config.ai_host ? 'на сервере' : 'не настроен');
+  const checking = state === 'проверка…';
+  return (
+    <button
+      disabled={checking || !config.ai_host}
+      title={
+        config.ai_host
+          ? 'Проверить подключение · ' + config.model + ' · ' + config.ai_host
+          : 'Обратитесь к администратору сервера'
+      }
+      onClick={async () => {
+        setState('проверка…');
+        try {
+          const { answer } = await api('test', {});
+          setState('подключён');
+          notify('Ответ модели · ' + answer);
+        } catch (e) {
+          setState('недоступен');
+          notify(e);
+        }
+      }}
+    >
+      <span className={'dot ' + (state === 'подключён' ? 'on' : '')} />
+      ИИ · {state}
+    </button>
+  );
+}
 async function demo(team) {
   const { id: pid } = await api('projects', { name: 'Демонстрация', team });
   const docs = [];
@@ -711,13 +740,17 @@ function Editor({ project, user, back }) {
     [jobs, setJobs] = useState([]),
     [loading, progress] = useState(''),
     [online, tested] = useState(false);
-  const [settings, setSettings] = useState(() => ({
-    url: config.url,
-    model: config.model,
-    no_thinking: true,
-    ...JSON.parse(localStorage.settings || '{}'),
-    key: sessionStorage.aiKey || localStorage.aiKey || '',
-  }));
+  const [settings, setSettings] = useState(() =>
+    config.server
+      ? null
+      : {
+          url: config.url,
+          model: config.model,
+          no_thinking: true,
+          ...JSON.parse(localStorage.settings || '{}'),
+          key: sessionStorage.aiKey || localStorage.aiKey || '',
+        },
+  );
   const [waiting, wait] = useStored(pid + 'waiting', null);
   const [provisional, preview] = useState(null);
   useEffect(() => {
@@ -918,22 +951,34 @@ function Editor({ project, user, back }) {
     if (parts.some((n) => n.rule === 'custom' && !n.instruction?.trim()))
       return notify('Введите инструкцию преобразования');
     const ai = parts.some((n) => n.rule && n.rule !== 'direct');
+    if (ai && config.server && !config.ai_host)
+      return notify('ИИ не настроен на сервере. Обратитесь к администратору.');
     if (
       ai &&
+      !config.server &&
       (!settings.url || !settings.model || (!settings.key && settings.url.includes('zukko.pro')))
     )
       return modal('ai');
     const rev = await flush();
     async function start() {
-      await api('run', { sheet: sheet.id, rev, ...(ai ? { ai: settings } : {}) }, pid);
+      await api('run', { sheet: sheet.id, rev, ...(ai && !config.server ? { ai: settings } : {}) }, pid);
       await refresh();
       modal('jobs');
     }
     if (!ai) return start();
     ask({
       title: 'Передать текст в ИИ?',
-      description:
-        'Текст подключённых блоков будет отправлен в ' + settings.model + ' через ' + settings.url + '.',
+      description: config.server
+        ? 'Сервер передаст текст подключённых блоков модели ' +
+          config.model +
+          ' (' +
+          config.ai_host +
+          ').'
+        : 'Текст подключённых блоков будет отправлен в ' +
+          settings.model +
+          ' через ' +
+          settings.url +
+          '.',
       action: 'Передать и запустить',
       onSubmit: start,
     });
@@ -1022,10 +1067,14 @@ function Editor({ project, user, back }) {
             {user.name[0]}
           </span>
         </div>
-        <button onClick={() => modal('ai')} title="Настройки ИИ">
-          <span className={'dot ' + (online ? 'on' : '')} />
-          ИИ · {online ? 'подключён' : settings.key ? 'настроен' : 'настроить'}
-        </button>
+        {config.server ? (
+          <ServerAI />
+        ) : (
+          <button onClick={() => modal('ai')} title="Настройки ИИ">
+            <span className={'dot ' + (online ? 'on' : '')} />
+            ИИ · {online ? 'подключён' : settings.key ? 'настроен' : 'настроить'}
+          </button>
+        )}
         <button onClick={() => modal('jobs')} disabled={!sheet}>
           <History />
           Задания
@@ -1139,7 +1188,7 @@ function Editor({ project, user, back }) {
           {status}
         </small>
       </footer>
-      {dialog === 'ai' && (
+      {!config.server && dialog === 'ai' && (
         <Settings
           settings={settings}
           save={(v, ok) => {

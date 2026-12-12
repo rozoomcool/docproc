@@ -115,6 +115,14 @@ for (const shared of [false, true])
       });
       const cards = page.locator('.react-flow__node');
       for (const card of await cards.all()) await expect(card).toBeInViewport({ ratio: 0.99 });
+      // A direct wire can pass above the topmost card, underneath the floating toolbar.
+      const toolbarBottom = await page
+        .locator('.floatbar')
+        .evaluate((el) => el.getBoundingClientRect().bottom);
+      const contentTop = await page
+        .locator('.react-flow__node, .react-flow__edge-path')
+        .evaluateAll((items) => Math.min(...items.map((item) => item.getBoundingClientRect().top)));
+      expect(contentTop).toBeGreaterThan(toolbarBottom);
       await page.screenshot({ path: test.info().outputPath('aligned.png'), animations: 'disabled' });
     },
   );

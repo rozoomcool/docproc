@@ -435,6 +435,9 @@ function useCards(sheet, docs, template, peers, job, stream, flow) {
   return models;
 }
 
+// React Flow fits node bounds only. Reserve the toolbar plus the 16px wire detour above a card.
+const fitOptions = { padding: { x: 0.15, top: '88px', bottom: 0.15 }, maxZoom: 1 };
+
 function Board(props) {
   const { sheet, docs, template, update, peers, presence, editEdge, project, job, stream, flush } =
     props;
@@ -460,7 +463,7 @@ function Board(props) {
       requestAnimationFrame(() =>
         requestAnimationFrame(async () => {
           if (!host.current) return;
-          await instance.fitView({ padding: 0.15, maxZoom: 1 });
+          await instance.fitView(fitOptions);
           if (!host.current) return;
           // A tall template can put every source outside the viewport even
           // at minimum zoom. Start at its first card only on a fresh view.
@@ -482,7 +485,7 @@ function Board(props) {
     }
   }
   useEffect(() => {
-    const fit = () => requestAnimationFrame(() => flow.fitView({ padding: 0.15, maxZoom: 1 }));
+    const fit = () => requestAnimationFrame(() => flow.fitView(fitOptions));
     window.addEventListener('fit-local', fit);
     return () => window.removeEventListener('fit-local', fit);
   }, []);
@@ -525,7 +528,7 @@ function Board(props) {
       requestAnimationFrame(async () => {
         if (!host.current) return;
         const focus = sheet.nodes.length > 25 ? [{ id: target }, ...additions] : undefined;
-        await flow.fitView({ padding: 0.15, maxZoom: 1, nodes: focus });
+        await flow.fitView({ ...fitOptions, nodes: focus });
         if (host.current) localStorage.setItem(viewKey, JSON.stringify(flow.getViewport()));
       }),
     );
@@ -621,7 +624,7 @@ function Board(props) {
     });
     requestAnimationFrame(() =>
       requestAnimationFrame(() => {
-        if (host.current) flow.fitView({ padding: 0.18, maxZoom: 1, duration: 230 });
+        if (host.current) flow.fitView({ ...fitOptions, duration: 230 });
       }),
     );
   }
@@ -784,7 +787,7 @@ function Board(props) {
           onEdgeDoubleClick={(_, v) => editEdge(v.id)}
         >
           <Background gap={20} size={1.2} color="#c6cedd" />
-          <Controls showInteractive={false} />
+          <Controls showInteractive={false} fitViewOptions={fitOptions} />
           <PeerLayer stream={stream} sheetId={sheet.id} />
         </ReactFlow>
       </div>

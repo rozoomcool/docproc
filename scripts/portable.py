@@ -63,7 +63,12 @@ def build(folder):
     dst = ROOT / "dist" / "DocFlow-Windows-x64.zip"
     dst.parent.mkdir(exist_ok=True)
     with ZipFile(dst, "w", compression=ZIP_DEFLATED) as z:
-        for directory in (ROOT / "backend/app", ROOT / "frontend/static", runtime):
+        for directory in (
+            ROOT / "backend/app",
+            ROOT / "frontend/static",
+            ROOT / "docs/screenshots",
+            runtime,
+        ):
             base = runtime.parent if directory == runtime else ROOT
             for file in sorted(directory.rglob("*")):
                 if file.is_file() and not {"__pycache__", "bin", ".DS_Store"} & set(
@@ -74,9 +79,6 @@ def build(folder):
             "run.py",
             "Start.cmd",
             "README.md",
-            "REPORT.md",
-            "AUDIT.md",
-            "RECHECK.md",
             "backend/__init__.py",
             "backend/supabase/setup.sql",
             "backend/requirements.txt",
@@ -97,6 +99,8 @@ def build(folder):
             "frontend/static/editor.js",
             "frontend/static/editor.css",
             "runtime/packages/websockets/__init__.py",
+            "runtime/packages/nacl/public.py",
+            "docs/screenshots/editor.png",
             "backend/app/graph.py",
             "backend/app/workspace.py",
             "backend/app/users.py",

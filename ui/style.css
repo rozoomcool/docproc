@@ -255,6 +255,12 @@ textarea {
 .dialogBody label > input:not([type='checkbox']) {
   margin-top: 7px;
 }
+.inviteActions {
+  flex-wrap: wrap;
+}
+.inviteActions button {
+  flex: 1 1 auto;
+}
 .home {
   display: flex;
   height: 100dvh;

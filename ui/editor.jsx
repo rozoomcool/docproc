@@ -159,6 +159,78 @@ async function demo(team) {
   await save(pid, { rev: 0, docs: docs.slice(0, 2).map((d) => d.id), sheets: [s] });
   return pid;
 }
+function InviteDialog({ invite, close }) {
+  const input = useRef(null);
+  const [manual, setManual] = useState(false);
+
+  function selectLink() {
+    const field = input.current;
+    field.focus();
+    field.select();
+  }
+
+  function success() {
+    if (!input.current) return;
+    close();
+    notify('Ссылка скопирована');
+  }
+
+  function copySelection() {
+    if (!input.current) return;
+    selectLink();
+    try {
+      if (document.execCommand?.('copy')) return success();
+    } catch {
+      // The selected link remains available even if the browser blocks copying.
+    }
+    setManual(true);
+  }
+
+  async function copy() {
+    // On LAN HTTP keep the copy command in the original click, without any Clipboard API access.
+    if (!window.isSecureContext) return copySelection();
+    try {
+      const clipboard = navigator.clipboard;
+      if (typeof clipboard?.writeText === 'function') {
+        await clipboard.writeText(invite);
+        return success();
+      }
+    } catch {
+      // A browser may expose the API but deny clipboard access.
+    }
+    copySelection();
+  }
+
+  return (
+    <Dialog title="Приглашение в команду" close={close}>
+      <p>Ссылка действует 24 часа для одного участника. Передайте ее коллеге.</p>
+      <label>
+        Ссылка-приглашение
+        <input
+          ref={input}
+          readOnly
+          onFocus={(e) => e.target.select()}
+          onClick={selectLink}
+          value={invite}
+        />
+      </label>
+      {manual && (
+        <p role="alert" className="warn">
+          Скопируйте ссылку вручную с помощью Ctrl+C или ⌘C. На телефоне выберите «Скопировать».
+        </p>
+      )}
+      <div className="row inviteActions">
+        <button className="outline" onClick={selectLink}>
+          Выделить ссылку
+        </button>
+        <button className="primary" onClick={copy}>
+          <Copy />
+          Скопировать ссылку
+        </button>
+      </div>
+    </Dialog>
+  );
+}
 function Home({ user, open, reload, team, choose }) {
   const [ask, actionDialog] = useActionDialog();
   const [invite, set] = useState(''),
@@ -336,26 +408,7 @@ function Home({ user, open, reload, team, choose }) {
         </div>
       </main>
       {actionDialog}
-      {invite && (
-        <Dialog title="Приглашение в команду" close={() => set('')}>
-          <p>Ссылка действует 24 часа для одного участника. Передайте ее коллеге.</p>
-          <label>
-            Ссылка-приглашение
-            <input readOnly onFocus={(e) => e.target.select()} value={invite} />
-          </label>
-          <button
-            className="primary"
-            onClick={async () => {
-              await navigator.clipboard.writeText(invite);
-              set('');
-              notify('Ссылка скопирована');
-            }}
-          >
-            <Copy />
-            Скопировать ссылку
-          </button>
-        </Dialog>
-      )}
+      {invite && <InviteDialog invite={invite} close={() => set('')} />}
       {linkCode() && (
         <Dialog
           title="Вас пригласили в команду"

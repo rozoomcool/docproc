@@ -1,6 +1,6 @@
 import { test, expect } from '@playwright/test';
-const visit = async (page, name) => {
-  await page.goto('/');
+const visit = async (page, name, url = '/') => {
+  await page.goto(url);
   await page.getByText('Создать аккаунт', { exact: true }).click();
   await page.getByLabel('Имя', { exact: true }).fill(name);
   await page.getByLabel('Почта').fill(name + Date.now() + '@example.test');
@@ -8,6 +8,105 @@ const visit = async (page, name) => {
   await page.getByRole('button', { name: 'Зарегистрироваться' }).click();
   await expect(page.getByText('Personal Team').first()).toBeVisible();
 };
+const openTeam = async (page) => {
+  await page.getByText('Создать команду', { exact: true }).click();
+  await page.getByLabel('Название команды').fill('Документы');
+  await page.getByRole('dialog').getByRole('button', { name: 'Создать', exact: true }).click();
+};
+
+test('LAN HTTP copies the full invitation without accessing the Clipboard API', async ({
+  page,
+  baseURL,
+}) => {
+  // Loopback is a secure context in Chromium. Route a non-loopback origin to the test server.
+  const origin = 'http://docproc.test';
+  await page.route(origin + '/**', async (route) => {
+    const url = route.request().url().replace(origin, baseURL);
+    const headers = { ...route.request().headers(), origin: baseURL, host: new URL(baseURL).host };
+    const response = await route.fetch({ url, headers });
+    await route.fulfill({ response });
+  });
+  await visit(page, 'Lan', origin + '/');
+  await openTeam(page);
+  expect(await page.evaluate(() => window.isSecureContext)).toBe(false);
+  await page.evaluate(() => {
+    window.clipboardReads = 0;
+    Object.defineProperty(navigator, 'clipboard', {
+      get() {
+        window.clipboardReads++;
+      },
+    });
+    document.addEventListener('copy', (event) => {
+      event.preventDefault();
+      const field = document.activeElement;
+      window.copied = field.value.slice(field.selectionStart, field.selectionEnd);
+    });
+  });
+  await page.getByRole('button', { name: 'Пригласить' }).click();
+  const input = page.getByLabel('Ссылка-приглашение');
+  const link = await input.inputValue();
+  expect(link).toMatch(/^http:\/\/docproc\.test\/#join=.+/);
+  await page.getByRole('button', { name: 'Выделить ссылку' }).click();
+  await expect(input).toBeFocused();
+  expect(await input.evaluate((el) => el.value.slice(el.selectionStart, el.selectionEnd))).toBe(link);
+  await page.getByRole('button', { name: 'Скопировать ссылку' }).click();
+  await expect(page.getByRole('status')).toHaveText('Ссылка скопирована');
+  expect(await page.evaluate(() => [window.clipboardReads, window.copied])).toEqual([0, link]);
+});
+
+test('team invitation stays selectable when copying is blocked and supports retry', async ({ page }) => {
+  await visit(page, 'Invite');
+  await openTeam(page);
+  const invite = page.getByRole('button', { name: 'Пригласить' });
+  const dialog = page.getByRole('dialog', { name: 'Приглашение в команду' });
+  const input = dialog.getByLabel('Ссылка-приглашение');
+  const copy = dialog.getByRole('button', { name: 'Скопировать ссылку' });
+
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: undefined });
+    document.execCommand = (command) => {
+      if (command !== 'copy') return false;
+      const field = document.activeElement;
+      window.copied = field.value.slice(field.selectionStart, field.selectionEnd);
+      return true;
+    };
+  });
+  await invite.click();
+  const link = await input.inputValue();
+  await copy.click();
+  await expect(dialog).not.toBeVisible();
+  expect(await page.evaluate(() => window.copied)).toBe(link);
+  await expect(page.getByRole('status')).toHaveText('Ссылка скопирована');
+
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, 'clipboard', {
+      value: {
+        writeText: async () => {
+          throw new DOMException('Denied', 'NotAllowedError');
+        },
+      },
+    });
+    document.execCommand = () => false;
+  });
+  await invite.click();
+  const retryLink = await input.inputValue();
+  await copy.click();
+  await expect(dialog.getByRole('alert')).toContainText('вручную');
+  await expect(input).toBeFocused();
+  expect(await input.evaluate((el) => el.value.slice(el.selectionStart, el.selectionEnd))).toBe(
+    retryLink,
+  );
+
+  await page.evaluate(() => {
+    navigator.clipboard.writeText = async (value) => {
+      window.copied = value;
+    };
+  });
+  await copy.click();
+  await expect(dialog).not.toBeVisible();
+  expect(await page.evaluate(() => window.copied)).toBe(retryLink);
+});
+
 test('a shared graph, restored tabs, template and generated DOCX', async ({ browser, page }) => {
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message));
